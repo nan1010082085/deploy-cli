@@ -9,7 +9,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsdown",
-    "start": "node bin/deploy-cli.js"
+    "start": "node bin/deploy-cli.js",
+    "docs:dev": "vitepress dev docs",
+    "docs:build": "vitepress build docs",
+    "docs:preview": "vitepress preview docs"
   },
   "dependencies": {
     "ssh2": "^1.16.0",
