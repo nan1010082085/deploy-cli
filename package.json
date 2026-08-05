@@ -1,0 +1,29 @@
+{
+  "name": "deploy-cli",
+  "version": "0.1.0",
+  "description": "Local CLI TUI for SSH tunnels & deploy scripts",
+  "type": "module",
+  "bin": {
+    "deploy-cli": "./bin/deploy-cli.js"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsdown",
+    "start": "node bin/deploy-cli.js"
+  },
+  "dependencies": {
+    "ssh2": "^1.16.0",
+    "vue": "^3.5.0",
+    "@vue-tui/runtime": "^0.3.0",
+    "@vue-tui/components": "^0.3.0",
+    "@vue-tui/use": "^0.3.0"
+  },
+  "devDependencies": {
+    "@vue-tui/vite": "^0.3.0",
+    "tsdown": "^0.12.0",
+    "typescript": "^5.7.0",
+    "unplugin-vue": "^7.2.0",
+    "@vitejs/plugin-vue-jsx": "5.1.5",
+    "vite": "8.1.0"
+  }
+}
