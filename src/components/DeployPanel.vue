@@ -11,6 +11,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   run: [script: DeployScript, args: string[]];
+  runWithParams: [script: DeployScript];
 }>();
 
 const selected = ref(0);
@@ -30,6 +31,9 @@ useInput((event) => {
   } else if (name === 'enter') {
     const s = props.scripts[selected.value];
     if (s) emit('run', s, []);
+  } else if (name === 'p') {
+    const s = props.scripts[selected.value];
+    if (s) emit('runWithParams', s);
   }
 }, { isActive: () => props.isActive });
 </script>
@@ -46,7 +50,7 @@ useInput((event) => {
     <Text bold color="cyan">Deploy</Text>
     <Box v-if="scripts.length === 0" :flexDirection="'column'">
       <Text dimColor>暂无部署脚本</Text>
-      <Text dimColor>在 config.json 中添加项目</Text>
+      <Text dimColor>按 [n] 添加项目</Text>
     </Box>
     <Box v-else :flexDirection="'column'" :marginTop="1">
       <Box
@@ -67,8 +71,8 @@ useInput((event) => {
         <Text v-else-if="s.lastResult === 'fail'" color="red" dimColor>✗</Text>
       </Box>
     </Box>
-    <Box :flexDirection="'row'" :marginTop="1" :flexShrink="0">
-      <Text dimColor>[Enter] run</Text>
+    <Box :flexDirection="'row'" :marginTop="1" :gap="2" :flexShrink="0">
+      <Text dimColor>[Enter] run [p]arams</Text>
     </Box>
   </Box>
 </template>

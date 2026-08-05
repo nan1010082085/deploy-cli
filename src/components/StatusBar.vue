@@ -9,7 +9,7 @@ defineProps<{
 </script>
 
 <template>
-  <Box :flexDirection="'row'" :paddingX="1">
+  <Box :flexDirection="'row'" :paddingX="1" :flexShrink="0">
     <Text :color="tunnelCount > 0 ? 'green' : 'gray'">
       {{ tunnelCount }} tunnels running
     </Text>
@@ -18,6 +18,6 @@ defineProps<{
     <Text bold>{{ focus }}</Text>
     <Text v-if="runningDeploy" dimColor> │ </Text>
     <Text v-if="runningDeploy" color="yellow">{{ runningDeploy }}</Text>
-    <Text dimColor> │ [Tab] switch │ [?] help │ [q] quit</Text>
+    <Text dimColor> │ [Tab] switch [n]ew [r]escan [q] quit</Text>
   </Box>
 </template>
