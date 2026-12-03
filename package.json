@@ -1,6 +1,6 @@
 {
   "name": "@dongnanyang/deploy-cli",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Local CLI TUI for SSH tunnels & deploy scripts",
   "type": "module",
   "bin": {
