@@ -37,6 +37,14 @@ function createLineBuffer(
 ) {
   let buffer = '';
   let text = '';
+  /** 回调抛异常跳过该次调用即可，不得影响数据捕获与后续行回调 */
+  const emit = (line: string): void => {
+    try {
+      onLine?.(line, stream);
+    } catch {
+      // 忽略回调自身异常
+    }
+  };
   return {
     push(chunk: string): void {
       text += chunk;
@@ -45,14 +53,14 @@ function createLineBuffer(
       while (index !== -1) {
         const line = buffer.slice(0, index);
         buffer = buffer.slice(index + 1);
-        onLine?.(line, stream);
+        emit(line);
         index = buffer.indexOf('\n');
       }
     },
     /** flush 残行并返回累计全文 */
     flush(): string {
       if (buffer.length > 0) {
-        onLine?.(buffer, stream);
+        emit(buffer);
         buffer = '';
       }
       return text;

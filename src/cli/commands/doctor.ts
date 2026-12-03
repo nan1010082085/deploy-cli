@@ -9,6 +9,8 @@ export interface DoctorOptions {
 
 const SITES_AVAILABLE = '/etc/nginx/sites-available';
 const MIN_NODE_MAJOR = 20;
+/** 单项检查超时，防 docker/nginx 卡死挂死 doctor */
+const PROBE_TIMEOUT_MS = 10_000;
 
 interface ProbeResult {
   ok: boolean;
@@ -17,8 +19,9 @@ interface ProbeResult {
 
 async function probe(runner: Runner, cmd: string, args: string[]): Promise<ProbeResult> {
   try {
-    const result = await runner(cmd, args);
-    const detail = (result.stdout || result.stderr).trim().split('\n')[0] ?? '';
+    const result = await runner(cmd, args, { timeoutMs: PROBE_TIMEOUT_MS });
+    const output = result.code === 0 ? result.stdout || result.stderr : result.stderr || result.stdout;
+    const detail = output.trim().split('\n')[0] ?? '';
     return { ok: result.code === 0, detail };
   } catch (error) {
     return { ok: false, detail: error instanceof Error ? error.message : String(error) };

@@ -180,7 +180,7 @@ update(git pull) → pre 钩子 → build → up -d → nginx(生成conf→nginx
 
 ## 7. 交付与验证要求（用户给定的节奏）
 
-1. **发版纪律**：每个实质改动 → semver bump → `npm publish` → 服务器 `npm i -g @nan1010082085/deploy-cli@latest` → 用最新版验证 → 才算完成。
+1. **发版纪律**：每个实质改动 → semver bump → `npm publish` → 服务器 `npm i -g @dongnanyang/deploy-cli@latest` → 用最新版验证 → 才算完成。
 2. **服务器测试协议**（pyflow.icu）：
    - 实现者直接 SSH（`root@pyflow.icu`，同 deploy-docs.sh 方式）执行安装与测试，用户已授权；
    - 测试用专属资源命名 `deploy-cli-test-*`：测试项目/容器/conf，域名为 `deploy-cli-test.pyflow.icu`（泛解析）；
@@ -189,7 +189,7 @@ update(git pull) → pre 钩子 → build → up -d → nginx(生成conf→nginx
    - ACME 走真实签发验收（用户已确认 DNS 可行）；
    - 验收覆盖六大功能各一条可执行验证路径。
 3. **文档同步**：README（安装/快速开始/子命令/deploy.yaml 参考）+ `docs/guide/*`（VitePress）→ 重新实现 `deploy/deploy-docs.sh`：Mac 侧构建 + rsync，服务器侧由 deploy-cli 自身生成 `deploy-cli.pyflow.icu` 的 conf（dogfood，static 项目示例）；上线后执行迁移清理（删除旧共享 conf 中自己的 location）；VitePress 配置加 `srcExclude` 避免把 `superpowers/` 设计稿发进文档站。
-4. **npm 包**：沿用 `@nan1010082085/deploy-cli`，bin `deploy-cli`，`files` 仅 dist/bin/README。
+4. **npm 包**：沿用 `@dongnanyang/deploy-cli`，bin `deploy-cli`，`files` 仅 dist/bin/README。
 
 ## 8. 留给实现者的
 

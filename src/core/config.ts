@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
 import { resolve } from 'path';
 import { homedir } from 'os';
-import type { AppConfig, ProjectConfig } from '../types';
+import type { AppConfig, ProjectConfig, ServerConfig, TunnelConfig } from '../types';
 
 const CONFIG_DIR = resolve(homedir(), '.deploy-cli');
 const CONFIG_PATH = resolve(CONFIG_DIR, 'config.json');
@@ -21,12 +21,33 @@ export function loadConfig(): AppConfig {
     return { servers: [], tunnels: [], projects: [] };
   }
   const raw = readFileSync(CONFIG_PATH, 'utf-8');
-  const parsed = JSON.parse(raw) as Partial<AppConfig>;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`配置文件损坏（JSON 解析失败）: ${CONFIG_PATH}: ${reason}`);
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`配置文件损坏（应为 JSON 对象）: ${CONFIG_PATH}`);
+  }
+  const config = parsed as Partial<AppConfig>;
   return {
-    servers: parsed.servers ?? [],
-    tunnels: parsed.tunnels ?? [],
-    projects: (parsed.projects ?? []).map((project) => normalizeProject(project)),
+    servers: asArray(config.servers, 'servers') as ServerConfig[],
+    tunnels: asArray(config.tunnels, 'tunnels') as TunnelConfig[],
+    projects: (asArray(config.projects, 'projects') as (Partial<ProjectConfig> & { name: string; path: string })[]).map(
+      (project) => normalizeProject(project),
+    ),
   };
+}
+
+/** 字段缺省视为空数组；非数组抛配置错误（含路径），避免 TypeError 崩溃 */
+function asArray(value: unknown, key: string): unknown[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) {
+    throw new Error(`配置文件损坏（${key} 应为数组）: ${CONFIG_PATH}`);
+  }
+  return value;
 }
 
 /** 写入配置 */

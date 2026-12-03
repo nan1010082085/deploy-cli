@@ -14,9 +14,9 @@
 
 ## Global Constraints
 
-- 包名 `@nan1010082085/deploy-cli`，bin 名 `deploy-cli`；`files` 仅 `dist/`、`bin/`、`README.md`。
+- 包名 `@dongnanyang/deploy-cli`，bin 名 `deploy-cli`；`files` 仅 `dist/`、`bin/`、`README.md`。
 - 运行时依赖白名单：`vue`、`@vue-tui/*`、`ssh2`、`yaml`；不得新增其他运行时依赖（devDeps 不限）。
-- 每任务收尾固定序列：测试全绿 → semver **minor** bump → `npm publish` → `ssh root@pyflow.icu 'npm i -g @nan1010082085/deploy-cli@latest'` → 服务器验收 → **清理 `deploy-cli-test-*` 资源**（容器/conf/目录/证书）→ 各步独立确认输出。
+- 每任务收尾固定序列：测试全绿 → semver **minor** bump → `npm publish` → `ssh root@pyflow.icu 'npm i -g @dongnanyang/deploy-cli@latest'` → 服务器验收 → **清理 `deploy-cli-test-*` 资源**（容器/conf/目录/证书）→ 各步独立确认输出。
 - 服务器禁碰：`schema-platform` 等既有 conf、既有容器与站点；nginx 只读写 `deploy-cli-*.conf`（及对应 sites-enabled 软链）。
 - CLI 输出文案中文；失败信息含命令原文与 stderr 摘要。
 - `run()` 约定：非零退出码**不抛**（返回 `ExecResult`）；仅 spawn 失败（ENOENT）与超时抛 `ExecError`。
@@ -89,7 +89,7 @@ export async function main(argv: string[]): Promise<number>  // 返回退出码
 - [ ] **Step 14: commit**
   `git add -A && git commit -m "feat: core 执行器/配置层与 doctor 命令（M1-T1）"`
 - [ ] **Step 15: 发版** — `npm version 0.2.0 && npm publish`
-- [ ] **Step 16: 服务器验收** — `ssh root@pyflow.icu 'npm i -g @nan1010082085/deploy-cli@latest && deploy-cli doctor'` → docker/nginx ✓、exit 0。纯只读，无资源清理
+- [ ] **Step 16: 服务器验收** — `ssh root@pyflow.icu 'npm i -g @dongnanyang/deploy-cli@latest && deploy-cli doctor'` → docker/nginx ✓、exit 0。纯只读，无资源清理
 
 ---
 
@@ -138,7 +138,7 @@ export function createDocker(runner: Runner = run): DockerApi
 - [ ] **Step 10: 发版** — `npm version 0.3.0 && npm publish`
 - [ ] **Step 11: 服务器验收 + 清理**（ps/logs 对既有容器只读）
   ```bash
-  ssh root@pyflow.icu 'npm i -g @nan1010082085/deploy-cli@latest \
+  ssh root@pyflow.icu 'npm i -g @dongnanyang/deploy-cli@latest \
     && docker run -d --name deploy-cli-test-echo nginx:alpine \
     && deploy-cli ps | grep deploy-cli-test-echo \
     && deploy-cli logs deploy-cli-test-echo --tail 5 \
@@ -197,7 +197,7 @@ export function generateCompose(d: DeployYaml): string      // image 型 → doc
 - [ ] **Step 7: 发版** — `npm version 0.4.0 && npm publish`
 - [ ] **Step 8: 服务器验收 + 清理**
   ```bash
-  ssh root@pyflow.icu 'npm i -g @nan1010082085/deploy-cli@latest \
+  ssh root@pyflow.icu 'npm i -g @dongnanyang/deploy-cli@latest \
     && mkdir -p ~/deploy-cli-test-proj && printf "name: deploy-cli-test\ntype: image\nimage: nginx:alpine\nports: [\"127.0.0.1:18080:80\"]\n" > ~/deploy-cli-test-proj/deploy.yaml \
     && deploy-cli project add ~/deploy-cli-test-proj && deploy-cli project list \
     && deploy-cli project remove deploy-cli-test && rm -rf ~/deploy-cli-test-proj'
@@ -256,7 +256,7 @@ export function createNginx(runner: Runner = run, paths?: { sitesAvailable: stri
   # 备份共享 conf 供事后 diff（禁碰校验）
   ssh root@pyflow.icu 'cp /etc/nginx/sites-available/schema-platform /tmp/schema-platform.bak'
   # 重建测试项目（static 型 + ssl:acme）并签发
-  ssh root@pyflow.icu 'npm i -g @nan1010082085/deploy-cli@latest \
+  ssh root@pyflow.icu 'npm i -g @dongnanyang/deploy-cli@latest \
     && mkdir -p ~/deploy-cli-test-proj /var/www/deploy-cli-test && echo ok > /var/www/deploy-cli-test/index.html \
     && printf "name: deploy-cli-test\ntype: static\nroot: /var/www/deploy-cli-test\nnginx: { domain: deploy-cli-test.pyflow.icu, ssl: acme }\n" > ~/deploy-cli-test-proj/deploy.yaml \
     && deploy-cli project add ~/deploy-cli-test-proj && deploy-cli nginx apply deploy-cli-test \
@@ -315,7 +315,7 @@ export async function checkProjectHealth(project: DeployYaml, opts: { docker?: D
 - [ ] **Step 10: 发版** — `npm version 0.6.0 && npm publish`
 - [ ] **Step 11: 服务器端到端验收 + 清理**（image 型全链路，`ssl:none`——证书链路已在 T4 验收）
   ```bash
-  ssh root@pyflow.icu 'npm i -g @nan1010082085/deploy-cli@latest \
+  ssh root@pyflow.icu 'npm i -g @dongnanyang/deploy-cli@latest \
     && mkdir -p ~/deploy-cli-test-proj && printf "name: deploy-cli-test\ntype: image\nimage: nginx:alpine\nports: [\"127.0.0.1:18080:80\"]\nnginx: { domain: deploy-cli-test.pyflow.icu, upstream: 127.0.0.1:18080, ssl: none }\nhealthUrl: http://127.0.0.1:18080/\n" > ~/deploy-cli-test-proj/deploy.yaml \
     && deploy-cli project add ~/deploy-cli-test-proj && deploy-cli deploy deploy-cli-test --yes \
     && deploy-cli status deploy-cli-test && curl -s -o /dev/null -w "%{http_code}\\n" http://deploy-cli-test.pyflow.icu/'

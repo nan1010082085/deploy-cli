@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, readFileSync } from 'fs';
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { tmpdir, homedir } from 'os';
 import { resolve } from 'path';
 import type { AppConfig } from '../../src/types';
@@ -45,6 +45,30 @@ describe('core/config', () => {
     expect(cfg.projects[0]!.path).toBe('/tmp/x');
     expect(cfg.projects[0]!.deployDir).toBe('deploy');
     expect(cfg.projects[0]!.server).toBeUndefined();
+  });
+
+  it('损坏配置（JSON 解析失败）报含路径的错', async () => {
+    const { loadConfig, CONFIG_PATH } = await importConfig();
+    mkdirSync(resolve(home, '.deploy-cli'), { recursive: true });
+    writeFileSync(CONFIG_PATH, '{ not valid json', 'utf-8');
+    expect(() => loadConfig()).toThrowError(CONFIG_PATH);
+  });
+
+  it('非对象配置根报配置错误而非 TypeError', async () => {
+    const { loadConfig, CONFIG_PATH } = await importConfig();
+    mkdirSync(resolve(home, '.deploy-cli'), { recursive: true });
+    for (const content of ['[1, 2]', 'null']) {
+      writeFileSync(CONFIG_PATH, content, 'utf-8');
+      let caught: unknown;
+      try {
+        loadConfig();
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      expect((caught as Error).name).not.toBe('TypeError');
+      expect((caught as Error).message).toContain(CONFIG_PATH);
+    }
   });
 
   it('expandPath 展开 ~', async () => {

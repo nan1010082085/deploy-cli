@@ -46,6 +46,20 @@ describe('core/exec', () => {
     expect(execErr.result.stderr).toContain('timeout');
   });
 
+  it('onLine 回调抛异常不崩且不吞数据', async () => {
+    const lines: string[] = [];
+    // 单次 write 保证同行缓冲一次性到达，首行回调即抛
+    const result = await run('node', ['-e', 'process.stdout.write("a\\nb\\nc\\n")'], {
+      onLine: (line) => {
+        lines.push(line);
+        if (line === 'a') throw new Error('callback boom');
+      },
+    });
+    expect(result.code).toBe(0);
+    expect(result.stdout).toBe('a\nb\nc\n');
+    expect(lines).toEqual(['a', 'b', 'c']);
+  });
+
   it('spawn 不存在的命令抛 ExecError', async () => {
     const err = await run('deploy-cli-test-definitely-not-a-command', []).then(
       () => null,
