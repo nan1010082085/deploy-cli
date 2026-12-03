@@ -141,15 +141,19 @@ export function createNginx(runner: Runner = run, paths?: { sitesAvailable: stri
   const sitesEnabled = resolved.sitesEnabled;
 
   const confName = (slug: string): string => `${CONF_PREFIX}${slug}${CONF_SUFFIX}`;
+  // 临时/备份文件加隐藏前缀（R7 硬要求）：nginx include 用 glob(3)（无 GLOB_PERIOD），dotfile 不被任何通配吸入——
+  // 同时避开 `*.conf`（后缀不匹配）与裸 `*`（dotfile 不匹配）两类 include（本机 conf.d=*.conf、sites-available=裸 *）
+  const tmpName = (slug: string): string => `.${confName(slug)}.new`;
+  const bakName = (slug: string): string => `.${confName(slug)}.bak`;
 
   /**
-   * 写盘/回滚流程：新内容写 .conf.new → 旧 conf 备份 .bak → .new 原子改名 → 建 sites-enabled 软链 → nginx -t；
+   * 写盘/回滚流程：新内容写隐藏 .conf.new → 旧 conf 备份隐藏 .bak → .new 原子改名 → 建 sites-enabled 软链 → nginx -t；
    * 失败：恢复 .bak（或删新文件）、移除本次新建的软链、抛 ExecError；成功：nginx -s reload、清 .bak。
    */
   async function writeSite(slug: string, content: string): Promise<void> {
     const conf = join(sitesAvailable, confName(slug));
-    const tmp = `${conf}.new`;
-    const bak = `${conf}.bak`;
+    const tmp = join(sitesAvailable, tmpName(slug));
+    const bak = join(sitesAvailable, bakName(slug));
     writeFileSync(tmp, content, 'utf-8');
     const existed = pathExists(conf);
     if (existed) renameSync(conf, bak);
@@ -223,7 +227,7 @@ export function createNginx(runner: Runner = run, paths?: { sitesAvailable: stri
       if (!pathExists(conf)) {
         throw new Error(`未找到站点配置: ${conf}`);
       }
-      const bak = `${conf}.bak`;
+      const bak = join(sitesAvailable, bakName(slug));
       const link = sitesEnabled ? join(sitesEnabled, confName(slug)) : undefined;
       const hadLink = link ? pathExists(link) : false;
       // 与 applySite 同等回滚对等（R2）：删除同样可能使全局 nginx -t 失败，须能整体恢复

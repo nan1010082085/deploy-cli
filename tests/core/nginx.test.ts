@@ -206,6 +206,31 @@ describe('core/nginx 命名空间护栏', () => {
     expect(readdirSync(sitesEnabled)).toEqual([]);
   });
 
+  it('临时/备份文件带隐藏前缀，任何 include 通配（*.conf 或裸 *）都吸不进（R7）', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    writeFileSync(join(sitesAvailable, 'deploy-cli-x.conf'), 'OLD', 'utf-8');
+    writeFileSync(join(sitesEnabled, 'deploy-cli-x.conf'), 'OLD', 'utf-8');
+    let namesAtTest: string[] = [];
+    const { runner } = fakeRunner((_cmd, args) => {
+      if (args[0] === '-t') namesAtTest = readdirSync(sitesAvailable);
+      return { code: 0, stdout: '', stderr: '' };
+    });
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled });
+
+    await nginx.applySite(STATIC_SPEC);
+
+    // 写盘窗口内：备份 .deploy-cli-x.conf.bak 已就位（隐藏前缀），且无任何非隐藏临时/备份残留
+    expect(namesAtTest).toContain('.deploy-cli-x.conf.bak');
+    for (const name of namesAtTest) {
+      if (name !== 'deploy-cli-x.conf') {
+        expect(name.startsWith('.')).toBe(true);
+      }
+    }
+    // 成功后清干净
+    expect(readdirSync(sitesAvailable)).toEqual(['deploy-cli-x.conf']);
+    expect(readdirSync(sitesEnabled)).toEqual(['deploy-cli-x.conf']);
+  });
+
   it('removeSite 永不触碰非 deploy-cli-*.conf', async () => {
     const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
     writeFileSync(join(sitesAvailable, 'schema-platform.conf'), 'SHARED', 'utf-8');
