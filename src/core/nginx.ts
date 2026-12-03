@@ -76,6 +76,21 @@ function execFailure(cmd: string, args: string[], result: ExecResult, note?: str
   return new ExecError(message, result);
 }
 
+/**
+ * 路径探测：sites-available 与 sites-enabled 同时存在 → sites 模式（软链）；否则 conf.d 模式（无软链）。
+ * 仅凭 sites-available 存在不足以走 sites 模式：无 sites-enabled 时（nginx.conf 直接 include sites-available/*）
+ * 软链无处落地，且 .bak/.new 会被 `include ...*` 通配吸入，破坏回滚与删除的生效性。
+ */
+export function resolveNginxPaths(exists: (path: string) => boolean = existsSync): {
+  sitesAvailable: string;
+  sitesEnabled?: string;
+} {
+  if (exists(DEFAULT_SITES_AVAILABLE) && exists(DEFAULT_SITES_ENABLED)) {
+    return { sitesAvailable: DEFAULT_SITES_AVAILABLE, sitesEnabled: DEFAULT_SITES_ENABLED };
+  }
+  return { sitesAvailable: DEFAULT_CONF_D };
+}
+
 /** 渲染 server 块；withSsl 时要求 certPath/keyPath（acme 需先 requestCert 取得） */
 function renderBlock(spec: NginxSiteSpec, withSsl: boolean): string {
   validateSpec(spec);
@@ -120,14 +135,10 @@ export function renderServerBlock(spec: NginxSiteSpec): string {
 }
 
 export function createNginx(runner: Runner = run, paths?: { sitesAvailable: string; sitesEnabled?: string }): NginxApi {
-  // 路径探测：显式 paths 优先；缺省时 /etc/nginx/sites-available 存在用 sites 模式，否则 conf.d 模式（无软链）
-  const sitesAvailable =
-    paths?.sitesAvailable ?? (existsSync(DEFAULT_SITES_AVAILABLE) ? DEFAULT_SITES_AVAILABLE : DEFAULT_CONF_D);
-  const sitesEnabled = paths
-    ? paths.sitesEnabled
-    : existsSync(DEFAULT_SITES_AVAILABLE)
-      ? DEFAULT_SITES_ENABLED
-      : undefined;
+  // 显式 paths 优先；缺省按 resolveNginxPaths 探测（sites 模式 ↔ conf.d 模式）
+  const resolved = paths ?? resolveNginxPaths();
+  const sitesAvailable = resolved.sitesAvailable;
+  const sitesEnabled = resolved.sitesEnabled;
 
   const confName = (slug: string): string => `${CONF_PREFIX}${slug}${CONF_SUFFIX}`;
 

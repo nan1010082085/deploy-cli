@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
-import { createNginx, renderServerBlock } from '../../src/core/nginx';
+import { createNginx, renderServerBlock, resolveNginxPaths } from '../../src/core/nginx';
 import { ExecError, type ExecOptions, type ExecResult, type Runner } from '../../src/core/exec';
 import type { NginxSiteSpec } from '../../src/core/nginx';
 
@@ -309,6 +309,25 @@ describe('core/nginx requestCert', () => {
     const nginx = createNginx(runner, { sitesAvailable: '/nonexistent' });
 
     await expect(nginx.requestCert(DOMAIN)).rejects.toThrow(/安装/);
+  });
+});
+
+describe('core/nginx resolveNginxPaths 路径探测', () => {
+  it('sites-available 与 sites-enabled 同在 → sites 模式（软链）', () => {
+    const paths = resolveNginxPaths((p) => p === '/etc/nginx/sites-available' || p === '/etc/nginx/sites-enabled');
+    expect(paths).toEqual({ sitesAvailable: '/etc/nginx/sites-available', sitesEnabled: '/etc/nginx/sites-enabled' });
+  });
+
+  it('仅 sites-available（nginx.conf 直接 include 布局）→ conf.d 模式（无软链）', () => {
+    const paths = resolveNginxPaths((p) => p === '/etc/nginx/sites-available');
+    expect(paths).toEqual({ sitesAvailable: '/etc/nginx/conf.d' });
+    expect(paths.sitesEnabled).toBeUndefined();
+  });
+
+  it('两者都无 → conf.d 模式', () => {
+    const paths = resolveNginxPaths(() => false);
+    expect(paths).toEqual({ sitesAvailable: '/etc/nginx/conf.d' });
+    expect(paths.sitesEnabled).toBeUndefined();
   });
 });
 
