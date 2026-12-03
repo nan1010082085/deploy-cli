@@ -26,7 +26,8 @@
     "@vue-tui/runtime": "^0.3.0",
     "@vue-tui/use": "^0.3.0",
     "ssh2": "^1.16.0",
-    "vue": "^3.5.0"
+    "vue": "^3.5.0",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@vitejs/plugin-vue-jsx": "5.1.5",

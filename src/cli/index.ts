@@ -1,5 +1,6 @@
 import { doctor } from './commands/doctor';
 import { logs } from './commands/logs';
+import { project } from './commands/project';
 import { ps } from './commands/ps';
 
 const USAGE = `用法:
@@ -7,7 +8,8 @@ const USAGE = `用法:
   deploy-cli tui        启动交互式 TUI
   deploy-cli doctor     环境自检
   deploy-cli ps         列出容器（--help 看示例）
-  deploy-cli logs       查看容器日志（--help 看示例）`;
+  deploy-cli logs       查看容器日志（--help 看示例）
+  deploy-cli project    项目注册表：list / add / remove（--help 看示例）`;
 
 /** CLI 子命令分发，返回退出码 */
 export async function main(argv: string[]): Promise<number> {
@@ -19,6 +21,8 @@ export async function main(argv: string[]): Promise<number> {
       return await ps(argv.slice(1));
     case 'logs':
       return await logs(argv.slice(1));
+    case 'project':
+      return await project(argv.slice(1));
     case 'help':
     case '--help':
     case '-h':
