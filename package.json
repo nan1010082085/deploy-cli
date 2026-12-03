@@ -1,15 +1,21 @@
 {
-  "name": "deploy-cli",
+  "name": "@nan1010082085/deploy-cli",
   "version": "0.1.0",
   "description": "Local CLI TUI for SSH tunnels & deploy scripts",
   "type": "module",
   "bin": {
     "deploy-cli": "./bin/deploy-cli.js"
   },
+  "files": [
+    "dist/",
+    "bin/",
+    "README.md"
+  ],
   "scripts": {
     "dev": "vite",
     "build": "tsdown",
     "start": "node bin/deploy-cli.js",
+    "prepublishOnly": "npm run build",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
     "docs:preview": "vitepress preview docs"
@@ -28,5 +34,19 @@
     "unplugin-vue": "^7.2.0",
     "@vitejs/plugin-vue-jsx": "5.1.5",
     "vite": "8.1.0"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nan1010082085/deploy-cli.git"
+  },
+  "keywords": [
+    "tui",
+    "ssh",
+    "tunnel",
+    "deploy",
+    "vue-tui",
+    "cli"
+  ],
+  "author": "nan1010082085",
+  "license": "MIT"
 }

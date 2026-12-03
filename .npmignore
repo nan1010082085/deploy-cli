@@ -1,0 +1,9 @@
+node_modules/
+docs/
+src/
+*.ts
+tsconfig.json
+tsdown.config.ts
+vite.config.ts
+.git/
+.gitignore
