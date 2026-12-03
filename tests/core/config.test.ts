@@ -1,0 +1,55 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, readFileSync } from 'fs';
+import { tmpdir, homedir } from 'os';
+import { resolve } from 'path';
+import type { AppConfig } from '../../src/types';
+
+/** 每次重新导入，使 CONFIG_PATH 按 stub 后的 HOME 重新计算 */
+async function importConfig() {
+  vi.resetModules();
+  return await import('../../src/core/config');
+}
+
+describe('core/config', () => {
+  let home: string;
+
+  beforeEach(() => {
+    home = mkdtempSync(resolve(tmpdir(), 'deploy-cli-test-'));
+    vi.stubEnv('HOME', home);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('loadConfig 无文件时创建默认', async () => {
+    const { loadConfig, CONFIG_PATH } = await importConfig();
+    const cfg = loadConfig();
+    expect(cfg).toEqual({ servers: [], tunnels: [], projects: [] });
+    expect(CONFIG_PATH).toBe(resolve(home, '.deploy-cli', 'config.json'));
+    const onDisk = JSON.parse(readFileSync(CONFIG_PATH, 'utf-8'));
+    expect(onDisk).toEqual({ servers: [], tunnels: [], projects: [] });
+  });
+
+  it('save/load 往返保留 projects 注册，deployDir/server 可缺省', async () => {
+    const { loadConfig, saveConfig } = await importConfig();
+    const config: AppConfig = {
+      servers: [],
+      tunnels: [],
+      projects: [{ name: 'x', path: '/tmp/x' }] as AppConfig['projects'],
+    };
+    saveConfig(config);
+    const cfg = loadConfig();
+    expect(cfg.projects).toHaveLength(1);
+    expect(cfg.projects[0]!.name).toBe('x');
+    expect(cfg.projects[0]!.path).toBe('/tmp/x');
+    expect(cfg.projects[0]!.deployDir).toBe('deploy');
+    expect(cfg.projects[0]!.server).toBeUndefined();
+  });
+
+  it('expandPath 展开 ~', async () => {
+    const { expandPath } = await importConfig();
+    expect(expandPath('~/a').startsWith(homedir())).toBe(true);
+    expect(expandPath('~/a')).toBe(resolve(homedir(), 'a'));
+  });
+});

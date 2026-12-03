@@ -15,25 +15,27 @@
     "dev": "vite",
     "build": "tsdown",
     "start": "node bin/deploy-cli.js",
+    "test": "vitest run",
     "prepublishOnly": "npm run build",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
     "docs:preview": "vitepress preview docs"
   },
   "dependencies": {
-    "ssh2": "^1.16.0",
-    "vue": "^3.5.0",
-    "@vue-tui/runtime": "^0.3.0",
     "@vue-tui/components": "^0.3.0",
-    "@vue-tui/use": "^0.3.0"
+    "@vue-tui/runtime": "^0.3.0",
+    "@vue-tui/use": "^0.3.0",
+    "ssh2": "^1.16.0",
+    "vue": "^3.5.0"
   },
   "devDependencies": {
+    "@vitejs/plugin-vue-jsx": "5.1.5",
     "@vue-tui/vite": "^0.3.0",
     "tsdown": "^0.12.0",
     "typescript": "^5.7.0",
     "unplugin-vue": "^7.2.0",
-    "@vitejs/plugin-vue-jsx": "5.1.5",
-    "vite": "8.1.0"
+    "vite": "8.1.0",
+    "vitest": "^5.1.2"
   },
   "repository": {
     "type": "git",

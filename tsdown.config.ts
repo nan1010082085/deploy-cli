@@ -2,7 +2,7 @@ import { defineConfig } from 'tsdown';
 import vue from 'unplugin-vue/rolldown';
 
 export default defineConfig({
-  entry: ['src/main.ts'],
+  entry: ['src/main.ts', 'src/bin.ts'],
   format: 'esm',
   outDir: 'dist',
   clean: true,
