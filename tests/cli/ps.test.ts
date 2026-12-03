@@ -82,6 +82,24 @@ describe('cli/ps', () => {
     expect(record.list).toBeUndefined();
   });
 
+  it('注册表读取抛错（配置损坏）时干净报错退出 1，不裸崩', async () => {
+    const { docker, record } = makeDocker();
+    const { err, log, error } = capture();
+
+    const code = await ps(['--project', 'my-app'], {
+      docker,
+      log,
+      error,
+      projects: () => {
+        throw new Error('配置文件损坏（JSON 解析失败）: /root/.deploy-cli/config.json: Unexpected token');
+      },
+    });
+
+    expect(code).toBe(1);
+    expect(err.join('\n')).toContain('配置文件损坏');
+    expect(record.list).toBeUndefined();
+  });
+
   it('--all 参数透传', async () => {
     const { docker, record } = makeDocker();
     const { log, error } = capture();

@@ -53,23 +53,23 @@ export async function ps(args: string[], options: PsCliOptions = {}): Promise<nu
     return 1;
   }
 
-  let nameFilter: string | undefined;
-  if (projectName !== undefined) {
-    const projects = options.projects ?? (() => loadConfig().projects);
-    const project = projects().find((p) => p.name === projectName);
-    if (!project) {
-      error(`未找到项目: ${projectName}（请检查 ~/.deploy-cli/config.json 的 projects 注册表）`);
-      return 1;
-    }
-    nameFilter = project.name;
-  }
-
-  const listOpts: { all?: boolean; name?: string } = {};
-  if (all) listOpts.all = true;
-  if (nameFilter) listOpts.name = nameFilter;
-
   const docker = options.docker ?? createDocker();
   try {
+    let nameFilter: string | undefined;
+    if (projectName !== undefined) {
+      const projects = options.projects ?? (() => loadConfig().projects);
+      const project = projects().find((p) => p.name === projectName);
+      if (!project) {
+        error(`未找到项目: ${projectName}（请检查 ~/.deploy-cli/config.json 的 projects 注册表）`);
+        return 1;
+      }
+      nameFilter = project.name;
+    }
+
+    const listOpts: { all?: boolean; name?: string } = {};
+    if (all) listOpts.all = true;
+    if (nameFilter) listOpts.name = nameFilter;
+
     const containers = await docker.listContainers(listOpts);
     log('NAME\tIMAGE\tSTATE\tPORTS');
     for (const container of containers) {
