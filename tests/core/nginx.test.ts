@@ -1,0 +1,328 @@
+import { describe, it, expect } from 'vitest';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join, resolve } from 'path';
+import { createNginx, renderServerBlock } from '../../src/core/nginx';
+import { ExecError, type ExecOptions, type ExecResult, type Runner } from '../../src/core/exec';
+import type { NginxSiteSpec } from '../../src/core/nginx';
+
+interface Call {
+  cmd: string;
+  args: string[];
+  opts?: ExecOptions;
+}
+
+/** fake Runner：记录调用并返回罐头输出 */
+function fakeRunner(
+  responder: (cmd: string, args: string[], opts?: ExecOptions) => ExecResult = () => ({ code: 0, stdout: '', stderr: '' }),
+) {
+  const calls: Call[] = [];
+  const runner: Runner = async (cmd, args, opts) => {
+    calls.push({ cmd, args, opts });
+    return responder(cmd, args, opts);
+  };
+  return { runner, calls };
+}
+
+/** 临时 sites-available/sites-enabled 目录（测试资源前缀 deploy-cli-test-） */
+function tmpNginxDirs(): { sitesAvailable: string; sitesEnabled: string } {
+  const base = mkdtempSync(resolve(tmpdir(), 'deploy-cli-test-'));
+  const sitesAvailable = join(base, 'sites-available');
+  const sitesEnabled = join(base, 'sites-enabled');
+  mkdirSync(sitesAvailable);
+  mkdirSync(sitesEnabled);
+  return { sitesAvailable, sitesEnabled };
+}
+
+function readConf(dir: string, name: string): string {
+  return readFileSync(join(dir, name), 'utf-8');
+}
+
+const STATIC_SPEC: NginxSiteSpec = {
+  slug: 'x',
+  serverName: 'example.com',
+  root: '/var/www/x',
+  ssl: 'none',
+};
+
+describe('core/nginx renderServerBlock', () => {
+  it('静态型：含 server_name / root / listen 80', () => {
+    const block = renderServerBlock(STATIC_SPEC);
+    expect(block).toContain('server_name example.com');
+    expect(block).toContain('root /var/www/x');
+    expect(block).toContain('listen 80');
+    expect(block).not.toContain('listen 443');
+  });
+
+  it('代理型：含 proxy_pass http://<upstream> 与 Host/X-Real-IP 头', () => {
+    const block = renderServerBlock({ slug: 'x', serverName: 'example.com', upstream: '127.0.0.1:3000', ssl: 'none' });
+    expect(block).toContain('proxy_pass http://127.0.0.1:3000');
+    expect(block).toContain('proxy_set_header Host');
+    expect(block).toContain('X-Real-IP');
+  });
+
+  it("ssl!=='none'：含 listen 443 ssl 与证书路径", () => {
+    const block = renderServerBlock({
+      slug: 'x',
+      serverName: 'example.com',
+      root: '/var/www/x',
+      ssl: 'custom',
+      certPath: '/etc/ssl/certs/example.com.pem',
+      keyPath: '/etc/ssl/private/example.com.key',
+    });
+    expect(block).toContain('listen 443 ssl');
+    expect(block).toContain('/etc/ssl/certs/example.com.pem');
+    expect(block).toContain('/etc/ssl/private/example.com.key');
+  });
+});
+
+describe('core/nginx applySite', () => {
+  it('成功序：写文件 → 建软链 → nginx -t → nginx -s reload', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    let stateAtTest: { conf: boolean; link: boolean } | undefined;
+    const { runner, calls } = fakeRunner((_cmd, args) => {
+      if (args[0] === '-t') {
+        stateAtTest = {
+          conf: existsSync(join(sitesAvailable, 'deploy-cli-x.conf')),
+          link: lstatSync(join(sitesEnabled, 'deploy-cli-x.conf')).isSymbolicLink(),
+        };
+      }
+      return { code: 0, stdout: '', stderr: '' };
+    });
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled });
+
+    await nginx.applySite(STATIC_SPEC);
+
+    // nginx -t 时文件与软链均已就位（写盘先于软链先于校验）
+    expect(stateAtTest).toEqual({ conf: true, link: true });
+    // Runner 调用序列 = nginx -t → nginx -s reload
+    expect(calls.map((c) => [c.cmd, c.args])).toEqual([
+      ['nginx', ['-t']],
+      ['nginx', ['-s', 'reload']],
+    ]);
+    expect(readConf(sitesAvailable, 'deploy-cli-x.conf')).toContain('server_name example.com');
+    // 成功后清理 .bak/.new
+    expect(readdirSync(sitesAvailable).sort()).toEqual(['deploy-cli-x.conf']);
+    expect(readdirSync(sitesEnabled)).toEqual(['deploy-cli-x.conf']);
+  });
+
+  it('nginx -t 失败时回滚：既有站点恢复 .bak 内容、未调用 reload、抛 ExecError 含 stderr', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    writeFileSync(join(sitesAvailable, 'deploy-cli-x.conf'), 'OLD CONTENT', 'utf-8');
+    writeFileSync(join(sitesEnabled, 'deploy-cli-x.conf'), 'OLD CONTENT', 'utf-8');
+    const { runner, calls } = fakeRunner((_cmd, args) => {
+      if (args[0] === '-t') return { code: 1, stdout: '', stderr: 'nginx: [emerg] syntax error\n更多细节\n' };
+      return { code: 0, stdout: '', stderr: '' };
+    });
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled });
+
+    await expect(nginx.applySite(STATIC_SPEC)).rejects.toThrow(ExecError);
+    await expect(nginx.applySite(STATIC_SPEC)).rejects.toThrow(/syntax error/);
+
+    // 未调用 reload
+    expect(calls.map((c) => c.args)).toEqual([['-t'], ['-t']]);
+    // 既有站点恢复 .bak 内容
+    expect(readConf(sitesAvailable, 'deploy-cli-x.conf')).toBe('OLD CONTENT');
+    // 清理回滚残留
+    expect(readdirSync(sitesAvailable).sort()).toEqual(['deploy-cli-x.conf']);
+  });
+
+  it('nginx -t 失败时回滚：新建站点文件被删除、软链移除、未调用 reload', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    const { runner, calls } = fakeRunner((_cmd, args) => {
+      if (args[0] === '-t') return { code: 1, stdout: '', stderr: 'nginx: [emerg] unexpected end' };
+      return { code: 0, stdout: '', stderr: '' };
+    });
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled });
+
+    await expect(nginx.applySite(STATIC_SPEC)).rejects.toThrow(ExecError);
+
+    expect(calls.map((c) => c.args)).toEqual([['-t']]);
+    expect(existsSync(join(sitesAvailable, 'deploy-cli-x.conf'))).toBe(false);
+    expect(existsSync(join(sitesEnabled, 'deploy-cli-x.conf'))).toBe(false);
+    expect(readdirSync(sitesAvailable)).toEqual([]);
+    expect(readdirSync(sitesEnabled)).toEqual([]);
+  });
+
+  it("ssl:'acme'：先上线 HTTP 块供签发，再换发后写 443 块", async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    let confAtIssue = '';
+    const { runner, calls } = fakeRunner((cmd, args) => {
+      if (cmd === '/root/.acme.sh/acme.sh' && args[0] === '--issue') {
+        confAtIssue = readConf(sitesAvailable, 'deploy-cli-x.conf');
+      }
+      return { code: 0, stdout: '', stderr: '' };
+    });
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled });
+
+    await nginx.applySite({ slug: 'x', serverName: 'deploy-cli-test.pyflow.icu', root: '/var/www/x', ssl: 'acme' });
+
+    // 签发时 HTTP 块已上线（含 server_name 供 --nginx 匹配），且不含 443
+    expect(confAtIssue).toContain('server_name deploy-cli-test.pyflow.icu');
+    expect(confAtIssue).toContain('listen 80');
+    expect(confAtIssue).not.toContain('listen 443');
+    // Runner 序：nginx -t → reload → 探测 acme.sh → acme.sh --issue → nginx -t → reload
+    expect(calls.map((c) => [c.cmd, c.args])).toEqual([
+      ['nginx', ['-t']],
+      ['nginx', ['-s', 'reload']],
+      ['sh', ['-c', 'test -x /root/.acme.sh/acme.sh']],
+      ['/root/.acme.sh/acme.sh', ['--issue', '--nginx', '-d', 'deploy-cli-test.pyflow.icu']],
+      ['nginx', ['-t']],
+      ['nginx', ['-s', 'reload']],
+    ]);
+    // 最终 conf 为 443 块 + 证书路径
+    const final = readConf(sitesAvailable, 'deploy-cli-x.conf');
+    expect(final).toContain('listen 443 ssl');
+    expect(final).toContain('/root/.acme.sh/deploy-cli-test.pyflow.icu/fullchain.cer');
+    expect(final).toContain('/root/.acme.sh/deploy-cli-test.pyflow.icu/deploy-cli-test.pyflow.icu.key');
+  });
+});
+
+describe('core/nginx 命名空间护栏', () => {
+  it("applySite({slug:'x'}) 写盘路径恒为 deploy-cli-x.conf（前缀由模块拼接）", async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    const { runner } = fakeRunner();
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled });
+
+    await nginx.applySite(STATIC_SPEC);
+
+    expect(readdirSync(sitesAvailable)).toEqual(['deploy-cli-x.conf']);
+    expect(readdirSync(sitesEnabled)).toEqual(['deploy-cli-x.conf']);
+  });
+
+  it('slug 含 /、..、大写、空 → 抛错且无任何写/删调用', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    const { runner, calls } = fakeRunner();
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled });
+
+    for (const slug of ['a/b', '..', 'ABC', 'a.b', '']) {
+      await expect(nginx.applySite({ ...STATIC_SPEC, slug, ssl: 'acme' })).rejects.toThrow(/slug/);
+      await expect(nginx.removeSite(slug)).rejects.toThrow(/slug/);
+    }
+
+    // 校验先于一切：Runner 零调用（含 requestCert 探测）、目录无任何写入
+    expect(calls).toEqual([]);
+    expect(readdirSync(sitesAvailable)).toEqual([]);
+    expect(readdirSync(sitesEnabled)).toEqual([]);
+  });
+
+  it('removeSite 永不触碰非 deploy-cli-*.conf', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    writeFileSync(join(sitesAvailable, 'schema-platform.conf'), 'SHARED', 'utf-8');
+    writeFileSync(join(sitesAvailable, 'deploy-cli-schema-platform.conf'), 'SITE', 'utf-8');
+    writeFileSync(join(sitesEnabled, 'deploy-cli-schema-platform.conf'), 'SITE', 'utf-8');
+    const { runner } = fakeRunner();
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled });
+
+    await nginx.removeSite('schema-platform');
+
+    // 实际删除的是 deploy-cli-schema-platform.conf，共享 conf 纹丝不动
+    expect(readConf(sitesAvailable, 'schema-platform.conf')).toBe('SHARED');
+    expect(existsSync(join(sitesAvailable, 'deploy-cli-schema-platform.conf'))).toBe(false);
+  });
+});
+
+describe('core/nginx removeSite', () => {
+  it('成功序：删 conf+软链 → nginx -t → reload', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    writeFileSync(join(sitesAvailable, 'deploy-cli-x.conf'), 'SITE', 'utf-8');
+    writeFileSync(join(sitesEnabled, 'deploy-cli-x.conf'), 'SITE', 'utf-8');
+    const { runner, calls } = fakeRunner();
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled });
+
+    await nginx.removeSite('x');
+
+    expect(calls.map((c) => [c.cmd, c.args])).toEqual([
+      ['nginx', ['-t']],
+      ['nginx', ['-s', 'reload']],
+    ]);
+    expect(existsSync(join(sitesAvailable, 'deploy-cli-x.conf'))).toBe(false);
+    expect(existsSync(join(sitesEnabled, 'deploy-cli-x.conf'))).toBe(false);
+    expect(readdirSync(sitesAvailable)).toEqual([]);
+  });
+
+  it('nginx -t 失败时回滚：conf 与软链均恢复、未调用 reload（R2 对等回滚）', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    writeFileSync(join(sitesAvailable, 'deploy-cli-x.conf'), 'SITE', 'utf-8');
+    writeFileSync(join(sitesEnabled, 'deploy-cli-x.conf'), 'SITE', 'utf-8');
+    const { runner, calls } = fakeRunner((_cmd, args) => {
+      if (args[0] === '-t') return { code: 1, stdout: '', stderr: 'nginx: [emerg] invalid variable' };
+      return { code: 0, stdout: '', stderr: '' };
+    });
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled });
+
+    await expect(nginx.removeSite('x')).rejects.toThrow(ExecError);
+    await expect(nginx.removeSite('x')).rejects.toThrow(/invalid variable/);
+
+    expect(calls.map((c) => c.args)).toEqual([['-t'], ['-t']]);
+    expect(readConf(sitesAvailable, 'deploy-cli-x.conf')).toBe('SITE');
+    expect(lstatSync(join(sitesEnabled, 'deploy-cli-x.conf')).isSymbolicLink()).toBe(true);
+  });
+
+  it('未找到站点 conf → 抛错且不调用 nginx', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    const { runner, calls } = fakeRunner();
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled });
+
+    await expect(nginx.removeSite('x')).rejects.toThrow(/未找到/);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe('core/nginx requestCert', () => {
+  const DOMAIN = 'deploy-cli-test.pyflow.icu';
+
+  it('优先 acme.sh：两者都在 → 调 acme.sh 系命令，返回 /root/.acme.sh/<domain>/ 下 certPath/keyPath', async () => {
+    const { runner, calls } = fakeRunner();
+    const nginx = createNginx(runner, { sitesAvailable: '/nonexistent' });
+
+    const cert = await nginx.requestCert(DOMAIN);
+
+    expect(cert.tool).toBe('acme.sh');
+    expect(cert.certPath).toBe(`/root/.acme.sh/${DOMAIN}/fullchain.cer`);
+    expect(cert.keyPath).toBe(`/root/.acme.sh/${DOMAIN}/${DOMAIN}.key`);
+    const issued = calls.find((c) => c.cmd === '/root/.acme.sh/acme.sh');
+    expect(issued?.args).toEqual(['--issue', '--nginx', '-d', DOMAIN]);
+    // 不得调用 certbot 签发
+    expect(calls.find((c) => c.cmd === 'certbot')).toBeUndefined();
+  });
+
+  it('acme.sh 缺席时 certbot --nginx 兜底，返回 /etc/letsencrypt/live/<domain>/ 下路径', async () => {
+    const { runner, calls } = fakeRunner((cmd, args) => {
+      if (args[1]?.includes('acme.sh')) return { code: 1, stdout: '', stderr: '' };
+      return { code: 0, stdout: '', stderr: '' };
+    });
+    const nginx = createNginx(runner, { sitesAvailable: '/nonexistent' });
+
+    const cert = await nginx.requestCert(DOMAIN);
+
+    expect(cert.tool).toBe('certbot');
+    expect(cert.certPath).toBe(`/etc/letsencrypt/live/${DOMAIN}/fullchain.pem`);
+    expect(cert.keyPath).toBe(`/etc/letsencrypt/live/${DOMAIN}/privkey.pem`);
+    const issued = calls.find((c) => c.cmd === 'certbot');
+    expect(issued?.args).toContain('--nginx');
+    expect(issued?.args).toContain(DOMAIN);
+  });
+
+  it('acme.sh 与 certbot 都无 → 抛错提示安装', async () => {
+    const { runner } = fakeRunner(() => ({ code: 1, stdout: '', stderr: '' }));
+    const nginx = createNginx(runner, { sitesAvailable: '/nonexistent' });
+
+    await expect(nginx.requestCert(DOMAIN)).rejects.toThrow(/安装/);
+  });
+});
+
+describe('core/nginx listSites', () => {
+  it('只列 deploy-cli-*.conf 的 slug，忽略 .bak/.new 与他方 conf', async () => {
+    const { sitesAvailable } = tmpNginxDirs();
+    writeFileSync(join(sitesAvailable, 'deploy-cli-a.conf'), '', 'utf-8');
+    writeFileSync(join(sitesAvailable, 'deploy-cli-b.conf'), '', 'utf-8');
+    writeFileSync(join(sitesAvailable, 'deploy-cli-c.conf.bak'), '', 'utf-8');
+    writeFileSync(join(sitesAvailable, 'deploy-cli-d.conf.new'), '', 'utf-8');
+    writeFileSync(join(sitesAvailable, 'schema-platform.conf'), '', 'utf-8');
+    const { runner } = fakeRunner();
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled: join(sitesAvailable, '..', 'sites-enabled') });
+
+    await expect(nginx.listSites()).resolves.toEqual(['a', 'b']);
+  });
+});

@@ -1,0 +1,245 @@
+import { existsSync, lstatSync, readdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { run, ExecError, type ExecResult, type Runner } from './exec';
+
+export interface NginxSiteSpec {
+  slug: string;                    // 必须 /^[a-z0-9-]+$/（不含路径字符）
+  serverName: string;
+  root?: string;                   // static 型
+  upstream?: string;               // 代理型，如 127.0.0.1:3000
+  ssl: 'none' | 'acme' | 'custom';
+  certPath?: string; keyPath?: string;   // ssl==='custom' 必填
+}
+
+export interface NginxApi {
+  applySite(spec: NginxSiteSpec): Promise<void>
+  removeSite(slug: string): Promise<void>
+  listSites(): Promise<string[]>
+  requestCert(domain: string): Promise<{ tool: 'acme.sh' | 'certbot'; certPath: string; keyPath: string }>
+}
+
+/** conf 命名空间前缀：文件名恒为 deploy-cli-<slug>.conf，前缀由模块拼接，调用方无法绕过 */
+const CONF_PREFIX = 'deploy-cli-';
+const CONF_SUFFIX = '.conf';
+const SLUG_RE = /^[a-z0-9-]+$/;
+const DEFAULT_SITES_AVAILABLE = '/etc/nginx/sites-available';
+const DEFAULT_SITES_ENABLED = '/etc/nginx/sites-enabled';
+const DEFAULT_CONF_D = '/etc/nginx/conf.d';
+/** acme.sh 用户级安装目录（R6 约定），requestCert 返回其下证书路径 */
+const ACME_HOME = '/root/.acme.sh';
+/** acme.sh --issue 在证书未到期时的跳过退出码（RENEW_SKIP），视同成功 */
+const ACME_RENEW_SKIP = 2;
+
+/** lstat 判断存在性：坏软链（existsSync 为 false）也算存在，避免 EEXIST */
+function pathExists(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** slug 合法性（防路径穿越与共享 conf 误伤），任何写/删操作前最先校验 */
+function validateSlug(slug: string): void {
+  if (!SLUG_RE.test(slug)) {
+    throw new Error(`非法 slug: ${JSON.stringify(slug)}，仅允许小写字母、数字与连字符（禁止路径字符与大写）`);
+  }
+}
+
+function validateSpec(spec: NginxSiteSpec): void {
+  validateSlug(spec.slug);
+  if (!spec.serverName?.trim()) {
+    throw new Error('NginxSiteSpec 缺少 serverName');
+  }
+  const hasRoot = spec.root !== undefined && spec.root !== '';
+  const hasUpstream = spec.upstream !== undefined && spec.upstream !== '';
+  if (hasRoot === hasUpstream) {
+    throw new Error('NginxSiteSpec 需要且仅需要 root（static 型）或 upstream（代理型）之一');
+  }
+  if (spec.ssl === 'custom' && (!spec.certPath || !spec.keyPath)) {
+    throw new Error('ssl:custom 需要 certPath 与 keyPath');
+  }
+}
+
+/** 失败信息：命令原文 + exit 码 + stderr 摘要（包裹为 ExecError，附完整结果） */
+function execFailure(cmd: string, args: string[], result: ExecResult, note?: string): ExecError {
+  const summary = result.stderr
+    .trim()
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .slice(0, 3)
+    .join(' ');
+  const message = `${note ? `${note}: ` : ''}命令失败: ${[cmd, ...args].join(' ')}（exit ${result.code}）${
+    summary ? `: ${summary}` : '（stderr 无输出）'
+  }`;
+  return new ExecError(message, result);
+}
+
+/** 渲染 server 块；withSsl 时要求 certPath/keyPath（acme 需先 requestCert 取得） */
+function renderBlock(spec: NginxSiteSpec, withSsl: boolean): string {
+  validateSpec(spec);
+  if (withSsl && (!spec.certPath || !spec.keyPath)) {
+    throw new Error(`ssl:${spec.ssl} 需要 certPath 与 keyPath（acme 需先 requestCert 取得）`);
+  }
+  const lines: string[] = [];
+  lines.push(`# ${CONF_PREFIX}${spec.slug}${CONF_SUFFIX} — 由 deploy-cli 管理，请勿手动修改`);
+  lines.push('server {');
+  lines.push('    listen 80;');
+  if (withSsl) {
+    lines.push('    listen 443 ssl;');
+  }
+  lines.push(`    server_name ${spec.serverName};`);
+  lines.push('');
+  if (withSsl) {
+    lines.push(`    ssl_certificate ${spec.certPath};`);
+    lines.push(`    ssl_certificate_key ${spec.keyPath};`);
+    lines.push('');
+  }
+  if (spec.root) {
+    lines.push(`    root ${spec.root};`);
+    lines.push('');
+    lines.push('    location / {');
+    lines.push('        try_files $uri $uri/ =404;');
+    lines.push('    }');
+  } else {
+    lines.push('    location / {');
+    lines.push(`        proxy_pass http://${spec.upstream};`);
+    lines.push('        proxy_set_header Host $host;');
+    lines.push('        proxy_set_header X-Real-IP $remote_addr;');
+    lines.push('        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;');
+    lines.push('        proxy_set_header X-Forwarded-Proto $scheme;');
+    lines.push('    }');
+  }
+  lines.push('}');
+  return lines.join('\n') + '\n';
+}
+
+export function renderServerBlock(spec: NginxSiteSpec): string {
+  return renderBlock(spec, spec.ssl !== 'none');
+}
+
+export function createNginx(runner: Runner = run, paths?: { sitesAvailable: string; sitesEnabled?: string }): NginxApi {
+  // 路径探测：显式 paths 优先；缺省时 /etc/nginx/sites-available 存在用 sites 模式，否则 conf.d 模式（无软链）
+  const sitesAvailable =
+    paths?.sitesAvailable ?? (existsSync(DEFAULT_SITES_AVAILABLE) ? DEFAULT_SITES_AVAILABLE : DEFAULT_CONF_D);
+  const sitesEnabled = paths
+    ? paths.sitesEnabled
+    : existsSync(DEFAULT_SITES_AVAILABLE)
+      ? DEFAULT_SITES_ENABLED
+      : undefined;
+
+  const confName = (slug: string): string => `${CONF_PREFIX}${slug}${CONF_SUFFIX}`;
+
+  /**
+   * 写盘/回滚流程：新内容写 .conf.new → 旧 conf 备份 .bak → .new 原子改名 → 建 sites-enabled 软链 → nginx -t；
+   * 失败：恢复 .bak（或删新文件）、移除本次新建的软链、抛 ExecError；成功：nginx -s reload、清 .bak。
+   */
+  async function writeSite(slug: string, content: string): Promise<void> {
+    const conf = join(sitesAvailable, confName(slug));
+    const tmp = `${conf}.new`;
+    const bak = `${conf}.bak`;
+    writeFileSync(tmp, content, 'utf-8');
+    const existed = pathExists(conf);
+    if (existed) renameSync(conf, bak);
+    renameSync(tmp, conf);
+    const link = sitesEnabled ? join(sitesEnabled, confName(slug)) : undefined;
+    // 仅移除本次新建的软链；既有站点的软链属于原配置，回滚时不得触碰
+    const linkCreated = link ? !pathExists(link) : false;
+    if (link && linkCreated) symlinkSync(conf, link);
+
+    const test = await runner('nginx', ['-t']);
+    if (test.code !== 0) {
+      if (existed) renameSync(bak, conf);
+      else unlinkSync(conf);
+      if (link && linkCreated) unlinkSync(link);
+      throw execFailure('nginx', ['-t'], test, `nginx -t 校验失败，已回滚站点配置 ${conf}`);
+    }
+    const reload = await runner('nginx', ['-s', 'reload']);
+    if (reload.code !== 0) {
+      throw execFailure('nginx', ['-s', 'reload'], reload, `nginx reload 失败，保留备份 ${bak} 供人工恢复`);
+    }
+    if (existed) unlinkSync(bak);
+  }
+
+  async function requestCert(domain: string): Promise<{ tool: 'acme.sh' | 'certbot'; certPath: string; keyPath: string }> {
+    const acmeBin = `${ACME_HOME}/acme.sh`;
+    const hasAcme = (await runner('sh', ['-c', `test -x ${acmeBin}`])).code === 0;
+    if (hasAcme) {
+      const args = ['--issue', '--nginx', '-d', domain];
+      const result = await runner(acmeBin, args);
+      if (result.code !== 0 && result.code !== ACME_RENEW_SKIP) {
+        throw execFailure(acmeBin, args, result, `acme.sh 签发失败: ${domain}`);
+      }
+      return {
+        tool: 'acme.sh',
+        certPath: `${ACME_HOME}/${domain}/fullchain.cer`,
+        keyPath: `${ACME_HOME}/${domain}/${domain}.key`,
+      };
+    }
+    const hasCertbot = (await runner('sh', ['-c', 'command -v certbot'])).code === 0;
+    if (hasCertbot) {
+      const args = ['--nginx', '-d', domain, '--non-interactive', '--agree-tos', '--register-unsafely-without-email'];
+      const result = await runner('certbot', args);
+      if (result.code !== 0) {
+        throw execFailure('certbot', args, result, `certbot 签发失败: ${domain}`);
+      }
+      return {
+        tool: 'certbot',
+        certPath: `/etc/letsencrypt/live/${domain}/fullchain.pem`,
+        keyPath: `/etc/letsencrypt/live/${domain}/privkey.pem`,
+      };
+    }
+    throw new Error(`未找到 acme.sh 或 certbot，无法签发证书（${domain}）。请先安装其一（acme.sh: curl https://get.acme.sh | sh）`);
+  }
+
+  return {
+    async applySite(spec) {
+      validateSpec(spec);
+      if (spec.ssl === 'acme') {
+        // 先上线 HTTP 块：acme.sh/certbot 的 --nginx 模式要求已存在匹配 server_name 的站点配置
+        await writeSite(spec.slug, renderBlock(spec, false));
+        const cert = await requestCert(spec.serverName);
+        await writeSite(spec.slug, renderBlock({ ...spec, certPath: cert.certPath, keyPath: cert.keyPath }, true));
+        return;
+      }
+      await writeSite(spec.slug, renderBlock(spec, spec.ssl !== 'none'));
+    },
+
+    async removeSite(slug) {
+      validateSlug(slug);
+      const conf = join(sitesAvailable, confName(slug));
+      if (!pathExists(conf)) {
+        throw new Error(`未找到站点配置: ${conf}`);
+      }
+      const bak = `${conf}.bak`;
+      const link = sitesEnabled ? join(sitesEnabled, confName(slug)) : undefined;
+      const hadLink = link ? pathExists(link) : false;
+      // 与 applySite 同等回滚对等（R2）：删除同样可能使全局 nginx -t 失败，须能整体恢复
+      renameSync(conf, bak);
+      if (link && hadLink) unlinkSync(link);
+
+      const test = await runner('nginx', ['-t']);
+      if (test.code !== 0) {
+        renameSync(bak, conf);
+        if (link && hadLink) symlinkSync(conf, link);
+        throw execFailure('nginx', ['-t'], test, `nginx -t 校验失败，已回滚删除操作 ${conf}`);
+      }
+      const reload = await runner('nginx', ['-s', 'reload']);
+      if (reload.code !== 0) {
+        throw execFailure('nginx', ['-s', 'reload'], reload, `nginx reload 失败，保留备份 ${bak} 供人工恢复`);
+      }
+      unlinkSync(bak);
+    },
+
+    async listSites() {
+      return readdirSync(sitesAvailable)
+        .filter((name) => name.startsWith(CONF_PREFIX) && name.endsWith(CONF_SUFFIX))
+        .map((name) => name.slice(CONF_PREFIX.length, -CONF_SUFFIX.length))
+        .filter((slug) => SLUG_RE.test(slug))
+        .sort();
+    },
+
+    requestCert,
+  };
+}

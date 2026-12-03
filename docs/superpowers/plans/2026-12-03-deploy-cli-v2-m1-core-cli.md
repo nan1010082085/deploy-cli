@@ -185,7 +185,7 @@ export function generateCompose(d: DeployYaml): string      // image 型 → doc
   - `loadProject 解析完整 yaml`：compose/image/static 三类样例各一、字段映射正确
   - `缺 type 抛 ProjectConfigError 且 field==='type'`；`image 型缺 image`、`static 型缺 root` 同理
   - `type 拼错（如 'Docker'）抛错并列出合法值`
-  - `generateCompose 渲染 image 型`：含 image/ports/volumes/env 键
+  - `generateCompose 渲染 image 型`：含 image/ports/volumes/environment 键（compose 服务级键名为 `environment`，非 `env`；R8 口径修正）
   - `listProjects 对坏项目降级`：一好一坏 → 两项，坏项 `config===null` 含 `error`
   - `addProject/removeProject 往返`：tmp 目录 → add 后 `cfg.projects` 含 {name,path} → remove 后为空
 - [ ] **Step 2: 跑测试确认失败** — `npx vitest run tests/core/project.test.ts` → FAIL
