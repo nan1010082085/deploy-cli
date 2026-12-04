@@ -22,6 +22,10 @@ export interface NginxApi {
 const CONF_PREFIX = 'deploy-cli-';
 const CONF_SUFFIX = '.conf';
 const SLUG_RE = /^[a-z0-9-]+$/;
+/** 渲染进 conf 的字段形状校验（防 conf 注入）：域名 / 绝对路径 / host:port，统一排除 conf 元字符与空白 */
+const DOMAIN_RE = /^(\*\.)?[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$/;
+const ABS_PATH_RE = /^\/[A-Za-z0-9._/-]*$/;
+const UPSTREAM_RE = /^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+):([0-9]{1,5})$/;
 const DEFAULT_SITES_AVAILABLE = '/etc/nginx/sites-available';
 const DEFAULT_SITES_ENABLED = '/etc/nginx/sites-enabled';
 const DEFAULT_CONF_D = '/etc/nginx/conf.d';
@@ -52,13 +56,40 @@ function validateSpec(spec: NginxSiteSpec): void {
   if (!spec.serverName?.trim()) {
     throw new Error('NginxSiteSpec 缺少 serverName');
   }
+  // 渲染进 conf 的字段必须过形状校验：`#`/`;`/`{}`/引号/换行/空白等 conf 元字符可静默改写 server 配置
+  if (!DOMAIN_RE.test(spec.serverName)) {
+    throw new Error(
+      `NginxSiteSpec.serverName 非法: ${JSON.stringify(spec.serverName)}，仅允许域名字符（字母数字.-，可选 *. 前缀；禁止 conf 元字符与空白）`,
+    );
+  }
   const hasRoot = spec.root !== undefined && spec.root !== '';
   const hasUpstream = spec.upstream !== undefined && spec.upstream !== '';
   if (hasRoot === hasUpstream) {
     throw new Error('NginxSiteSpec 需要且仅需要 root（static 型）或 upstream（代理型）之一');
   }
+  if (spec.root !== undefined && spec.root !== '') {
+    validateAbsPath('root', spec.root);
+  }
+  if (spec.upstream !== undefined && spec.upstream !== '') {
+    const match = spec.upstream.match(UPSTREAM_RE);
+    if (!match || Number(match[2]) < 1 || Number(match[2]) > 65535) {
+      throw new Error(
+        `NginxSiteSpec.upstream 非法: ${JSON.stringify(spec.upstream)}，须为 host:port（端口 1-65535；禁止 conf 元字符与空白）`,
+      );
+    }
+  }
   if (spec.ssl === 'custom' && (!spec.certPath || !spec.keyPath)) {
     throw new Error('ssl:custom 需要 certPath 与 keyPath');
+  }
+  if (spec.certPath) validateAbsPath('certPath', spec.certPath);
+  if (spec.keyPath) validateAbsPath('keyPath', spec.keyPath);
+}
+
+function validateAbsPath(field: string, value: string): void {
+  if (!ABS_PATH_RE.test(value)) {
+    throw new Error(
+      `NginxSiteSpec.${field} 非法: ${JSON.stringify(value)}，须为绝对路径且不含 conf 元字符与空白`,
+    );
   }
 }
 
@@ -163,14 +194,31 @@ export function createNginx(runner: Runner = run, paths?: { sitesAvailable: stri
     const linkCreated = link ? !pathExists(link) : false;
     if (link && linkCreated) symlinkSync(conf, link);
 
-    const test = await runner('nginx', ['-t']);
-    if (test.code !== 0) {
+    // R2：nginx -t 无论 code!==0 还是 Runner reject（spawn 失败/超时）都必须走同一回滚，再抛错
+    const rollback = (): void => {
       if (existed) renameSync(bak, conf);
       else unlinkSync(conf);
       if (link && linkCreated) unlinkSync(link);
+    };
+
+    let test: ExecResult;
+    try {
+      test = await runner('nginx', ['-t']);
+    } catch (error) {
+      rollback();
+      throw error;
+    }
+    if (test.code !== 0) {
+      rollback();
       throw execFailure('nginx', ['-t'], test, `nginx -t 校验失败，已回滚站点配置 ${conf}`);
     }
-    const reload = await runner('nginx', ['-s', 'reload']);
+    let reload: ExecResult;
+    try {
+      reload = await runner('nginx', ['-s', 'reload']);
+    } catch (error) {
+      // 与 code!==0 同等处置：reload 失败不回滚，保留 .bak 供人工恢复，原样抛出（run 的 ExecError 已含命令原文）
+      throw error;
+    }
     if (reload.code !== 0) {
       throw execFailure('nginx', ['-s', 'reload'], reload, `nginx reload 失败，保留备份 ${bak} 供人工恢复`);
     }
@@ -234,13 +282,30 @@ export function createNginx(runner: Runner = run, paths?: { sitesAvailable: stri
       renameSync(conf, bak);
       if (link && hadLink) unlinkSync(link);
 
-      const test = await runner('nginx', ['-t']);
-      if (test.code !== 0) {
+      const rollback = (): void => {
         renameSync(bak, conf);
         if (link && hadLink) symlinkSync(conf, link);
+      };
+
+      let test: ExecResult;
+      try {
+        test = await runner('nginx', ['-t']);
+      } catch (error) {
+        // R2：Runner reject 通道同样回滚（conf 与软链整体恢复），再抛出原错误
+        rollback();
+        throw error;
+      }
+      if (test.code !== 0) {
+        rollback();
         throw execFailure('nginx', ['-t'], test, `nginx -t 校验失败，已回滚删除操作 ${conf}`);
       }
-      const reload = await runner('nginx', ['-s', 'reload']);
+      let reload: ExecResult;
+      try {
+        reload = await runner('nginx', ['-s', 'reload']);
+      } catch (error) {
+        // 与 code!==0 同等处置：保留 .bak 供人工恢复，原样抛出
+        throw error;
+      }
       if (reload.code !== 0) {
         throw execFailure('nginx', ['-s', 'reload'], reload, `nginx reload 失败，保留备份 ${bak} 供人工恢复`);
       }

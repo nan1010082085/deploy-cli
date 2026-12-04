@@ -337,6 +337,80 @@ describe('core/nginx requestCert', () => {
   });
 });
 
+describe('core/nginx 渲染字段形状校验（conf 注入面）', () => {
+  it('serverName 拒绝 conf 元字符/非域名（#、;、{}、空白、换行）', async () => {
+    for (const serverName of ['x # y', 'x;y', 'x }', 'x {', 'a b', 'x\ny', 'x"y', '']) {
+      expect(() => renderServerBlock({ slug: 'x', serverName, root: '/var/www/x', ssl: 'none' })).toThrow(/serverName/);
+    }
+    // 校验先于一切：applySite 不得触发任何 runner 调用（含 requestCert）
+    const { runner, calls } = fakeRunner();
+    const nginx = createNginx(runner, { sitesAvailable: '/nonexistent' });
+    await expect(nginx.applySite({ slug: 'x', serverName: 'x # y', root: '/var/www/x', ssl: 'acme' })).rejects.toThrow(/serverName/);
+    expect(calls).toEqual([]);
+  });
+
+  it('root/certPath/keyPath 拒绝非绝对路径与 conf 元字符', () => {
+    for (const root of ['relative/path', '/var/www/x;evil', '/var/www/#x', '/var/www/{x}', '/var/www/a b', 'C:\\www']) {
+      expect(() => renderServerBlock({ slug: 'x', serverName: 'example.com', root, ssl: 'none' })).toThrow(/root/);
+    }
+    for (const certPath of ['/etc/ssl/c.pem;evil', 'relative.pem', '/etc/ssl/c c.pem']) {
+      expect(() =>
+        renderServerBlock({
+          slug: 'x',
+          serverName: 'example.com',
+          root: '/var/www/x',
+          ssl: 'custom',
+          certPath,
+          keyPath: '/etc/ssl/k.pem',
+        }),
+      ).toThrow(/certPath/);
+    }
+  });
+
+  it('upstream 拒绝非 host:port 与 conf 元字符', () => {
+    for (const upstream of ['127.0.0.1', '127.0.0.1:99999', '127.0.0.1:3000;evil', 'host name:80', '127.0.0.1:3000 #', '']) {
+      expect(() => renderServerBlock({ slug: 'x', serverName: 'example.com', upstream, ssl: 'none' })).toThrow(/upstream/);
+    }
+  });
+});
+
+describe('core/nginx Runner reject 通道回滚（R2 不因执行通道漏回滚）', () => {
+  it('nginx -t Runner reject：applySite 既有站点恢复 .bak、未 reload、抛出原错误', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    writeFileSync(join(sitesAvailable, 'deploy-cli-x.conf'), 'OLD CONTENT', 'utf-8');
+    writeFileSync(join(sitesEnabled, 'deploy-cli-x.conf'), 'OLD CONTENT', 'utf-8');
+    const boom = new ExecError('spawn 失败: nginx -t', { code: 127, stdout: '', stderr: 'spawn 失败: nginx -t\n' });
+    const { runner, calls } = fakeRunner(() => {
+      throw boom;
+    });
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled });
+
+    await expect(nginx.applySite(STATIC_SPEC)).rejects.toBe(boom);
+
+    expect(calls.map((c) => c.args)).toEqual([['-t']]);
+    expect(readConf(sitesAvailable, 'deploy-cli-x.conf')).toBe('OLD CONTENT');
+    expect(readdirSync(sitesAvailable).sort()).toEqual(['deploy-cli-x.conf']);
+  });
+
+  it('nginx -t Runner reject：removeSite 恢复 conf 与软链、未 reload、抛出原错误', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    writeFileSync(join(sitesAvailable, 'deploy-cli-x.conf'), 'SITE', 'utf-8');
+    writeFileSync(join(sitesEnabled, 'deploy-cli-x.conf'), 'SITE', 'utf-8');
+    const boom = new ExecError('timeout: nginx -t', { code: 124, stdout: '', stderr: 'timeout: nginx -t\n' });
+    const { runner, calls } = fakeRunner(() => {
+      throw boom;
+    });
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled });
+
+    await expect(nginx.removeSite('x')).rejects.toBe(boom);
+
+    expect(calls.map((c) => c.args)).toEqual([['-t']]);
+    expect(readConf(sitesAvailable, 'deploy-cli-x.conf')).toBe('SITE');
+    expect(lstatSync(join(sitesEnabled, 'deploy-cli-x.conf')).isSymbolicLink()).toBe(true);
+    expect(readdirSync(sitesAvailable).sort()).toEqual(['deploy-cli-x.conf']);
+  });
+});
+
 describe('core/nginx resolveNginxPaths 路径探测', () => {
   it('sites-available 与 sites-enabled 同在 → sites 模式（软链）', () => {
     const paths = resolveNginxPaths((p) => p === '/etc/nginx/sites-available' || p === '/etc/nginx/sites-enabled');
