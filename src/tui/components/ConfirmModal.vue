@@ -8,7 +8,8 @@ import { keyName, useModalGate } from '../composables/useKeymap';
  * 键位：y/enter 确认、n/escape 取消；不可见时不响应。
  * R17：visible 期间挂模态闸——全局键 1-6/q/? 一并停用（弹窗独占输入）。
  * R23（M2-T8 评审修复）：position absolute 出列布局（旧 UI InputModal 同款先例）——
- * 列表长时不与行争高，弹窗三行内容（目标全名/[y]/[n]）恒渲染不被挤压。
+ * 列表长时不与行争高，弹窗三行内容（目标全名/[y]/[n]）恒渲染不被挤压；
+ * backgroundColor 铺满弹窗矩形防下层行透字，文案显式着色（黄/白）双主题可读。
  */
 const props = defineProps<{ visible: boolean; message: string }>();
 const emit = defineEmits<{
@@ -37,9 +38,10 @@ useInput((event) => {
     :position="'absolute'"
     :top="3"
     :left="4"
+    backgroundColor="black"
   >
     <Text bold color="yellow">⚠ 确认操作</Text>
-    <Text>{{ props.message }}</Text>
-    <Text dimColor>[y] 确认 / [n] 取消</Text>
+    <Text color="white">{{ props.message }}</Text>
+    <Text color="white" dimColor>[y] 确认 / [n] 取消</Text>
   </Box>
 </template>
