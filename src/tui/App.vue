@@ -2,15 +2,19 @@
 import { computed, ref, watch } from 'vue';
 import { Box, Text, useApp } from '@vue-tui/runtime';
 import ContainersPanel from './components/ContainersPanel.vue';
+import DeployPanel from './components/DeployPanel.vue';
 import OutputPanel from './components/OutputPanel.vue';
 import ProjectsPanel from './components/ProjectsPanel.vue';
 import StatusPanel from './components/StatusPanel.vue';
 import StatusBar from './components/StatusBar.vue';
+import WizardPanel from './components/WizardPanel.vue';
 import { useContainers } from './composables/useContainers';
+import { useDeployRun } from './composables/useDeployRun';
 import { useHealth } from './composables/useHealth';
 import { PANEL_IDS, PANEL_TITLES, useKeymap, type PanelId } from './composables/useKeymap';
 import { useLogs } from './composables/useLogs';
 import { useProjects } from './composables/useProjects';
+import type { CreateResult } from './composables/useWizard';
 
 const { exit } = useApp();
 const { logs, info, success, error: logError } = useLogs();
@@ -26,9 +30,19 @@ const {
   followLogs,
 } = useContainers();
 const { rows: healthRows, error: healthError, refresh: refreshHealth } = useHealth();
+const {
+  projectName: deployProject,
+  steps: deploySteps,
+  lines: deployLines,
+  running: deployRunning,
+  done: deployDone,
+  failedStep: deployFailedStep,
+  start: startDeploy,
+} = useDeployRun();
 
 const activePanel = ref<PanelId>('projects');
 const helpVisible = ref(false);
+const wizardOpen = ref(false);
 
 useKeymap({
   onPanel: (panel) => {
@@ -77,6 +91,22 @@ function onLogs(name: string): void {
   void followLogs(name);
 }
 
+/** Projects d → 部署执行面（useDeployRun）并切到 Deploy 面板看步骤流（T6 接线） */
+function onDeploy(name: string): void {
+  activePanel.value = 'deploy';
+  void startDeploy(name);
+}
+
+/** 创建向导落盘成功（WizardPanel 经 ConfirmModal 确认后）：日志 + 关闭时刷新列表 */
+function onWizardCreated(result: CreateResult): void {
+  success(`创建托管项目成功: ${result.config.name}（${result.dir}）`);
+}
+
+function onWizardClose(): void {
+  wizardOpen.value = false;
+  refreshProjects();
+}
+
 const panelTitle = computed(() => `${PANEL_IDS.indexOf(activePanel.value) + 1}. ${PANEL_TITLES[activePanel.value]}`);
 </script>
 
@@ -88,13 +118,15 @@ const panelTitle = computed(() => `${PANEL_IDS.indexOf(activePanel.value) + 1}. 
       <Text dimColor>1 Projects · 2 Containers · 3 Deploy · 4 Status · 5 Tunnels · 6 Output</Text>
     </Box>
 
-    <!-- 主面板区：1/2/4/6 实装，3 Deploy（T6）/5 Tunnels（T7）骨架占位 -->
+    <!-- 主面板区：1/2/3/4/6 实装，5 Tunnels（T7）骨架占位；创建向导（n）打开时独占主区 -->
     <Box :flexDirection="'column'" :flexGrow="1" :paddingX="1">
-      <!-- 项目动作出口（deploy）先挂 emit，T6 接线 -->
+      <WizardPanel v-if="wizardOpen" @created="onWizardCreated" @close="onWizardClose" />
       <ProjectsPanel
-        v-if="activePanel === 'projects'"
+        v-else-if="activePanel === 'projects'"
         :rows="projectRows"
         :error="projectError"
+        @deploy="onDeploy"
+        @create="wizardOpen = true"
         @refresh="refreshProjects"
       />
       <ContainersPanel
@@ -107,6 +139,15 @@ const panelTitle = computed(() => `${PANEL_IDS.indexOf(activePanel.value) + 1}. 
         @stop="(name) => onContainerAction('stop', name)"
         @remove="(name) => onContainerAction('remove', name)"
         @refresh="refreshContainers"
+      />
+      <DeployPanel
+        v-else-if="activePanel === 'deploy'"
+        :project-name="deployProject"
+        :steps="deploySteps"
+        :lines="deployLines"
+        :running="deployRunning"
+        :done="deployDone"
+        :failed-step="deployFailedStep"
       />
       <StatusPanel v-else-if="activePanel === 'status'" :rows="healthRows" :error="healthError" @refresh="refreshHealth" />
       <OutputPanel v-else-if="activePanel === 'output'" :logs="logs" />

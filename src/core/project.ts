@@ -246,6 +246,15 @@ export function managedDir(name: string): string {
 }
 
 /**
+ * compose 型向导闸（M2-T6 concern④）：托管目录内默认 compose 文件（docker-compose.yml）是否就位。
+ * createManagedProject 只落 deploy.yaml（compose 文件归用户自备），缺文件=造出不可部署项目——
+ * 向导在完成前用本检查拦下（src/tui 不得 import fs，存在性检查归 core）。
+ */
+export function managedComposeExists(name: string): boolean {
+  return existsSync(resolve(managedDir(name), DEFAULT_COMPOSE_FILE));
+}
+
+/**
  * 一键建托管项目（M2-T3，Task 6 创建向导的 API）：校验 → 托管目录落 deploy.yaml（image 型加生成 compose，含 COMPOSE_MARKER+归属 label）→ 自动注册进 config.json。
  * 护栏：非法输入/注册冲突零落盘；既有 deploy.yaml 与无 marker 头 compose 一律拒绝覆盖（防绑架项目文件）；文件绝不写 cwd。
  */

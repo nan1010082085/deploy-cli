@@ -9,6 +9,8 @@ const mockDocker = vi.hoisted(() => ({
 vi.mock('../../src/core/config', () => ({
   loadConfig: () => ({ servers: [], tunnels: [], projects: [] }),
   saveConfig: () => {},
+  // T6 起 App 装配 useDeployRun（expandPath 归一项目路径），mock 面补出防真实解析
+  expandPath: (p: string) => p,
 }));
 vi.mock('../../src/core/docker', () => ({
   createDocker: () => ({
@@ -116,7 +118,7 @@ describe('tui App 渲染冒烟（renderToString）', () => {
 });
 
 describe('tui App 键位交互冒烟（test host bridge）', () => {
-  it('2 切 Containers（实装）/3 切 Deploy（骨架占位）、? 开关帮助、q 干净退出', async () => {
+  it('2 切 Containers（实装）/3 切 Deploy（T6 实装空态）、? 开关帮助、q 干净退出', async () => {
     const stdin = new PassThrough();
     const stdout = new PassThrough();
     let frame = '';
@@ -130,9 +132,10 @@ describe('tui App 键位交互冒烟（test host bridge）', () => {
     expect(frame).toContain('2. Containers 容器');
     expect(frame).not.toContain('1. Projects 项目');
 
-    // 3 Deploy 仍为骨架占位（T6 实装）
+    // 3 Deploy：T6 实装（步骤条面板，无部署任务时为空态）
     await bridge.writeInput('3');
-    expect(frame).toContain('骨架占位');
+    expect(frame).toContain('3. Deploy 部署');
+    expect(frame).toContain('暂无部署任务');
 
     await bridge.writeInput('?');
     expect(frame).toContain('快捷键帮助');
@@ -162,7 +165,7 @@ describe('tui App 键位交互冒烟（test host bridge）', () => {
 
     await bridge.writeInput('3'); // 全局键停用：不切 Deploy
     expect(frame).toContain('将停止并强制删除容器 deploy-cli-test-m1？');
-    expect(frame).not.toContain('骨架占位');
+    expect(frame).not.toContain('3. Deploy 部署');
 
     await bridge.writeInput('q'); // 全局键停用：不退出
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -172,7 +175,7 @@ describe('tui App 键位交互冒烟（test host bridge）', () => {
     expect(frame).not.toContain('将停止并强制删除');
 
     await bridge.writeInput('3'); // 恢复：可切面板
-    expect(frame).toContain('骨架占位');
+    expect(frame).toContain('3. Deploy 部署');
 
     await bridge.writeInput('q');
     await app.waitUntilExit();

@@ -17,6 +17,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** 项目动作出口：部署（T6 接线执行面） */
   deploy: [name: string];
+  /** 创建向导入口（spec 6.4；T6） */
+  create: [];
   refresh: [];
 }>();
 
@@ -30,6 +32,7 @@ watch(
 
 useInput((event) => {
   const name = keyName(event);
+  if (name === 'n') emit('create'); // 空列表也能新建
   if (props.rows.length === 0) return;
   if (name === 'j' || name === 'down') sel.value = Math.min(sel.value + 1, props.rows.length - 1);
   else if (name === 'k' || name === 'up') sel.value = Math.max(sel.value - 1, 0);
@@ -60,6 +63,6 @@ useInput((event) => {
       <Box :flexGrow="1"><Text wrap="truncate" color="red">{{ row.error ?? '' }}</Text></Box>
     </Box>
 
-    <Text dimColor>j/k 选择 · d 部署 · f 刷新</Text>
+    <Text dimColor>j/k 选择 · n 新建（创建向导） · d 部署 · f 刷新</Text>
   </Box>
 </template>
