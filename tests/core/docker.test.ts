@@ -143,4 +143,32 @@ describe('core/docker', () => {
     expect(message).toContain('exit 1');
     expect(message).toContain('no such container: web');
   });
+
+  it('execFailureMessage 摘要优先错误行：docker compose 进度行不挤掉真错误（M1-T5 评审修复）', () => {
+    const message = execFailureMessage('docker', ['compose', '-f', 'docker-compose.yml', 'up', '-d'], {
+      code: 1,
+      stdout: '',
+      stderr: [
+        'Network deploy-cli-test-proj_default Creating',
+        'Network deploy-cli-test-proj_default Created',
+        'Container deploy-cli-test-proj-deploy-cli-test-1 Creating',
+        'Container deploy-cli-test-proj-deploy-cli-test-1 Created',
+        'Container deploy-cli-test-proj-deploy-cli-test-1 Starting',
+        'Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint x: failed to bind host port 127.0.0.1:18080/tcp: address already in use',
+      ].join('\n'),
+    });
+    expect(message).toContain('docker compose -f docker-compose.yml up -d');
+    expect(message).toContain('exit 1');
+    expect(message).toContain('failed to bind host port 127.0.0.1:18080/tcp');
+  });
+
+  it('execFailureMessage 摘要无错误行时取 stderr 尾部', () => {
+    const message = execFailureMessage('git', ['-C', '/x', 'pull'], {
+      code: 1,
+      stdout: '',
+      stderr: 'line-a\nline-b\nline-c\nline-d\nline-e\n',
+    });
+    expect(message).toContain('line-c line-d line-e');
+    expect(message).not.toContain('line-a');
+  });
 });

@@ -30,14 +30,14 @@ export function logsArgs(idOrName: string, o?: { tail?: number; follow?: boolean
   return args;
 }
 
-/** 失败信息：命令原文 + exit 码 + stderr 摘要 */
+/** 失败信息：命令原文 + exit 码 + stderr 摘要（优先 error/fatal/failed 行，无则取尾部 3 行——docker compose 等工具把进度打在 stderr 前部，取前 3 行会挤掉真错误） */
 export function execFailureMessage(cmd: string, args: string[], result: ExecResult): string {
-  const summary = result.stderr
+  const lines = result.stderr
     .trim()
     .split('\n')
-    .filter((line) => line.trim() !== '')
-    .slice(0, 3)
-    .join(' ');
+    .filter((line) => line.trim() !== '');
+  const errors = lines.filter((line) => /error|fatal|failed/i.test(line));
+  const summary = (errors.length > 0 ? errors.slice(-3) : lines.slice(-3)).join(' ');
   return `命令失败: ${[cmd, ...args].join(' ')}（exit ${result.code}）${summary ? `: ${summary}` : '（stderr 无输出）'}`;
 }
 
