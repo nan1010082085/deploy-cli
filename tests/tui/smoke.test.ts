@@ -1,7 +1,24 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { PassThrough } from 'node:stream';
 import { createApp, renderToString, type TuiInputEvent } from '@vue-tui/runtime';
 import { createTestHostBridge } from '@vue-tui/runtime/internal/testing';
+// ---- Task 5 起 App 装配 useProjects/useContainers：core 依赖全 mock，杜绝真实 config 读取与 docker spawn ----
+vi.mock('../../src/core/config', () => ({
+  loadConfig: () => ({ servers: [], tunnels: [], projects: [] }),
+  saveConfig: () => {},
+}));
+vi.mock('../../src/core/docker', () => ({
+  createDocker: () => ({
+    listContainers: async () => [],
+    logs: async () => ({ code: 0, stdout: '', stderr: '' }),
+    composeUp: async () => ({ code: 0, stdout: '', stderr: '' }),
+    composeDown: async () => ({ code: 0, stdout: '', stderr: '' }),
+    composeBuild: async () => ({ code: 0, stdout: '', stderr: '' }),
+    restart: async () => ({ code: 0, stdout: '', stderr: '' }),
+    stop: async () => ({ code: 0, stdout: '', stderr: '' }),
+    remove: async () => ({ code: 0, stdout: '', stderr: '' }),
+  }),
+}));
 import App from '../../src/tui/App.vue';
 import { useLogs } from '../../src/tui/composables/useLogs';
 import { dispatchKey, PANEL_IDS } from '../../src/tui/composables/useKeymap';
@@ -76,12 +93,13 @@ describe('tui/useKeymap 键位路由', () => {
 });
 
 describe('tui App 渲染冒烟（renderToString）', () => {
-  it('输出含面板骨架：标题/面板头/占位/footer 键位提示', () => {
+  it('输出含面板实装/骨架：标题/Projects 实装字段/footer 键位提示', () => {
     const out = renderToString(App, { width: 120 });
     expect(out).toContain('Deploy CLI');
-    // 默认面板=Projects（骨架占位 header）
+    // 默认面板=Projects（Task 5 实装：项目列表字段）
     expect(out).toContain('1. Projects 项目');
-    expect(out).toContain('骨架占位');
+    expect(out).toContain('NAME');
+    expect(out).toContain('（暂无项目）');
     // footer 键位提示
     expect(out).toContain('1-6 切换面板');
     expect(out).toContain('q 退出');
@@ -89,7 +107,7 @@ describe('tui App 渲染冒烟（renderToString）', () => {
 });
 
 describe('tui App 键位交互冒烟（test host bridge）', () => {
-  it('2 切 Containers、? 开关帮助、q 干净退出', async () => {
+  it('2 切 Containers（实装）/3 切 Deploy（骨架占位）、? 开关帮助、q 干净退出', async () => {
     const stdin = new PassThrough();
     const stdout = new PassThrough();
     let frame = '';
@@ -102,6 +120,10 @@ describe('tui App 键位交互冒烟（test host bridge）', () => {
     await bridge.writeInput('2');
     expect(frame).toContain('2. Containers 容器');
     expect(frame).not.toContain('1. Projects 项目');
+
+    // 3 Deploy 仍为骨架占位（T6 实装）
+    await bridge.writeInput('3');
+    expect(frame).toContain('骨架占位');
 
     await bridge.writeInput('?');
     expect(frame).toContain('快捷键帮助');

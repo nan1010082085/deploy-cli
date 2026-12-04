@@ -1,0 +1,65 @@
+<script setup lang="ts">
+import { ref, watch } from 'vue';
+import { Box, Text, useInput } from '@vue-tui/runtime';
+import { keyName } from '../composables/useKeymap';
+import type { ProjectRowVm } from '../composables/useProjects';
+
+/**
+ * Projects 面板（spec 6.4）：项目列表 NAME/PATH/TYPE/ERROR + 动作事件出口。
+ * 只吃 ViewModel（rows）；动作经 emit 交 App 接线（部署等 T6 接线）。
+ */
+const props = defineProps<{
+  rows: readonly ProjectRowVm[];
+  /** 注册表级错误（加载失败单行降级展示） */
+  error?: string;
+}>();
+
+const emit = defineEmits<{
+  /** 项目动作出口：部署（T6 接线执行面） */
+  deploy: [name: string];
+  refresh: [];
+}>();
+
+const sel = ref(0);
+watch(
+  () => props.rows.length,
+  () => {
+    sel.value = Math.min(sel.value, Math.max(0, props.rows.length - 1));
+  },
+);
+
+useInput((event) => {
+  const name = keyName(event);
+  if (props.rows.length === 0) return;
+  if (name === 'j' || name === 'down') sel.value = Math.min(sel.value + 1, props.rows.length - 1);
+  else if (name === 'k' || name === 'up') sel.value = Math.max(sel.value - 1, 0);
+  else if (name === 'd') emit('deploy', props.rows[sel.value]!.name);
+  else if (name === 'f') emit('refresh');
+});
+</script>
+
+<template>
+  <Box :flexDirection="'column'" :flexGrow="1" :borderStyle="'round'" :borderColor="'cyan'" :padding="1">
+    <Text bold color="cyan">1. Projects 项目</Text>
+
+    <Box :flexDirection="'row'">
+      <Box :width="2"><Text> </Text></Box>
+      <Box :width="18"><Text bold>NAME</Text></Box>
+      <Box :width="30"><Text bold>PATH</Text></Box>
+      <Box :width="8"><Text bold>TYPE</Text></Box>
+      <Box :flexGrow="1"><Text bold>ERROR</Text></Box>
+    </Box>
+
+    <Text v-if="props.error !== undefined" color="red">加载失败: {{ props.error }}</Text>
+    <Text v-else-if="props.rows.length === 0" dimColor>（暂无项目）</Text>
+    <Box v-for="(row, i) in props.rows" :key="row.name" :flexDirection="'row'">
+      <Box :width="2"><Text :color="i === sel ? 'cyan' : undefined">{{ i === sel ? '>' : ' ' }}</Text></Box>
+      <Box :width="18"><Text wrap="truncate" :bold="i === sel">{{ row.name }}</Text></Box>
+      <Box :width="30"><Text wrap="truncate">{{ row.path }}</Text></Box>
+      <Box :width="8"><Text wrap="truncate">{{ row.type }}</Text></Box>
+      <Box :flexGrow="1"><Text wrap="truncate" color="red">{{ row.error ?? '' }}</Text></Box>
+    </Box>
+
+    <Text dimColor>j/k 选择 · d 部署 · f 刷新</Text>
+  </Box>
+</template>

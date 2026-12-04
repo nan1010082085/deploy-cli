@@ -18,13 +18,18 @@ export const PANEL_TITLES: Record<PanelId, string> = {
 export type KeyAction = { kind: 'panel'; panel: PanelId } | { kind: 'quit' } | { kind: 'help' };
 
 /**
- * 提取单字符键位：text 事件取 text、key 事件取 character/name（同一输入事实只出一个公共事件，不会双发）。
- * 多字符文本（粘贴/连打）不分发，防误触退出。
+ * 键名归一（R16 事件模型，面板/弹窗共用）：text 事件取 text、key 事件取 character ?? name。
+ * 多字符文本（粘贴/连打）与 paste 不归一，防误触；命名键（enter/escape/up…）原样返回 name。
  */
+export function keyName(event: TuiInputEvent): string | undefined {
+  if (event.type === 'text') return event.text.length === 1 ? event.text : undefined;
+  if (event.type === 'key') return event.key.character ?? event.key.name;
+  return undefined;
+}
+
+/** 单字符键位（dispatchKey 用）：keyName 结果中只留单字符，命名键不入内 */
 function keyChar(event: TuiInputEvent): string | undefined {
-  let raw: string | undefined;
-  if (event.type === 'text') raw = event.text;
-  else if (event.type === 'key') raw = event.key.character ?? event.key.name;
+  const raw = keyName(event);
   return raw !== undefined && raw.length === 1 ? raw : undefined;
 }
 

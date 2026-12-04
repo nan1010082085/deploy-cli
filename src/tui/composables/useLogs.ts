@@ -4,6 +4,9 @@ import type { LogEntry } from '../../types';
 /** core 流式输出流标签（与 core/exec 的 onLine 回调口径一致） */
 export type LogStream = 'stdout' | 'stderr';
 
+/** 日志列表上限（T4#4 递延项）：超出环形截断最旧行，防长会话无界增长 */
+export const LOGS_LIMIT = 2000;
+
 /** 全局日志条目（响应式列表，单例） */
 const entries = ref<LogEntry[]>([]);
 
@@ -34,6 +37,8 @@ export interface UseLogsReturn {
 export function useLogs(): UseLogsReturn {
   const log = (level: LogEntry['level'], message: string): void => {
     entries.value.push({ time: now(), level, message });
+    // 环形截断（T4#4）：只丢最旧行，尾部最新日志恒在
+    if (entries.value.length > LOGS_LIMIT) entries.value.splice(0, entries.value.length - LOGS_LIMIT);
   };
   return {
     logs: entries,
