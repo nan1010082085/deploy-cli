@@ -11,6 +11,8 @@ import {
   addProject,
   removeProject,
   generateCompose,
+  COMPOSE_MARKER,
+  hasComposeMarker,
 } from '../../src/core/project';
 import type { DeployYaml } from '../../src/core/types';
 import type { AppConfig } from '../../src/types';
@@ -159,6 +161,105 @@ nginx:
     expectProjectError(() => loadProject(dir), 'nginx.domain');
   });
 
+  it('nginx.ssl 缺失/非法都抛 ProjectConfigError 且 field==="nginx.ssl"（终审 T3#2 捆绑补测）', () => {
+    const missing = tmpProject(`name: web
+type: static
+root: /var/www
+nginx:
+  domain: web.example.com
+`);
+    expectProjectError(() => loadProject(missing), 'nginx.ssl');
+    const invalid = tmpProject(`name: web
+type: static
+root: /var/www
+nginx:
+  domain: web.example.com
+  ssl: tls
+`);
+    expectProjectError(() => loadProject(invalid), 'nginx.ssl');
+  });
+
+  it('image 型 image 为空白串抛 ProjectConfigError 且 field==="image"（trim 判定同 name 口径）', () => {
+    const dir = tmpProject(`name: api
+type: image
+image: "   "
+`);
+    expectProjectError(() => loadProject(dir), 'image');
+  });
+
+  it('static 型 root 为空白串抛 ProjectConfigError 且 field==="root"（trim 判定同 name 口径）', () => {
+    const dir = tmpProject(`name: site
+type: static
+root: "  "
+`);
+    expectProjectError(() => loadProject(dir), 'root');
+  });
+
+  it('deploy.update 拼错（gitpull）抛 ProjectConfigError 且 field==="deploy.update"（拼错不得静默跳过）', () => {
+    const dir = tmpProject(`name: web
+type: compose
+deploy:
+  update: gitpull
+`);
+    const err = expectProjectError(() => loadProject(dir), 'deploy.update');
+    expect(err.message).toContain('git-pull');
+  });
+
+  it('deploy.update 缺失/null 与合法值都通过（缺失=跳过更新的计划口径保留）', () => {
+    const noSection = loadProject(tmpProject(`name: web
+type: compose
+`));
+    expect(noSection.deploy).toBeUndefined();
+    const missing = loadProject(tmpProject(`name: web
+type: compose
+deploy:
+  build: npm run build
+`));
+    expect(missing.deploy?.update).toBeUndefined();
+    const nullish = loadProject(tmpProject(`name: web
+type: compose
+deploy:
+  update:
+`));
+    expect(nullish.deploy?.update ?? undefined).toBeUndefined();
+    const none = loadProject(tmpProject(`name: web
+type: compose
+deploy:
+  update: none
+`));
+    expect(none.deploy?.update).toBe('none');
+    const pull = loadProject(tmpProject(`name: web
+type: compose
+deploy:
+  update: git-pull
+`));
+    expect(pull.deploy?.update).toBe('git-pull');
+  });
+
+  it('deploy.build 非字符串抛 ProjectConfigError 且 field==="deploy.build"', () => {
+    const dir = tmpProject(`name: web
+type: compose
+deploy:
+  build: [npm, run, build]
+`);
+    expectProjectError(() => loadProject(dir), 'deploy.build');
+  });
+
+  it('deploy.pre/post 非字符串数组抛 ProjectConfigError 且 field==="deploy.pre"/"deploy.post"', () => {
+    const pre = tmpProject(`name: web
+type: compose
+deploy:
+  pre: "echo hi"
+`);
+    expectProjectError(() => loadProject(pre), 'deploy.pre');
+    const post = tmpProject(`name: web
+type: compose
+deploy:
+  post: [1, 2]
+`);
+    expectProjectError(() => loadProject(post), 'deploy.post');
+  });
+
   it('deploy.yaml 不存在抛 ProjectConfigError', () => {
     let caught: unknown;
     try {
@@ -209,6 +310,15 @@ describe('core/project generateCompose', () => {
   it('非 image 型抛 ProjectConfigError 且 field==="type"', () => {
     const d: DeployYaml = { name: 'web', type: 'compose' };
     expectProjectError(() => generateCompose(d), 'type');
+  });
+
+  it('输出首行带 COMPOSE_MARKER 标记头；hasComposeMarker 判定有/无头文件（终审 M1 覆盖护栏）', () => {
+    const d: DeployYaml = { name: 'api', type: 'image', image: 'nginx:alpine' };
+    const out = generateCompose(d);
+    expect(out.split('\n', 1)[0]).toBe(COMPOSE_MARKER);
+    expect(hasComposeMarker(out)).toBe(true);
+    expect(hasComposeMarker('services:\n  handmade: {}\n')).toBe(false);
+    expect(hasComposeMarker('')).toBe(false);
   });
 });
 
@@ -269,6 +379,28 @@ root: /b
     expect((caught as Error).message).toContain('dup');
     expect(cfg1.projects).toHaveLength(1);
     expect(cfg1.projects[0]!.path).toBe(dir1);
+  });
+
+  it('同 path 二次 add（中途改 deploy.yaml 名）抛错拒绝（终审 T3#2 捆绑补测：路径已注册不看名字）', () => {
+    const dir = tmpProject(`name: first
+type: static
+root: /a
+`);
+    const cfg1 = addProject(emptyConfig(), dir);
+    expect(cfg1.projects).toHaveLength(1);
+    writeFileSync(resolve(dir, 'deploy.yaml'), `name: second
+type: static
+root: /b
+`, 'utf-8');
+    let caught: unknown;
+    try {
+      addProject(cfg1, dir);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toContain('路径已注册');
+    expect(cfg1.projects).toHaveLength(1);
   });
 
   it('remove 未注册项目名抛错', () => {

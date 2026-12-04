@@ -8,6 +8,6 @@ export interface DeployYaml {
   image?: string; ports?: string[]; volumes?: string[]; env?: Record<string, string>;  // image 型
   root?: string;                                     // static 型
   nginx?: { domain: string; upstream?: string; ssl: 'none' | 'acme' | 'custom' };
-  deploy?: { update: 'git-pull' | 'none'; build?: string; pre?: string[]; post?: string[] };
+  deploy?: { update?: 'git-pull' | 'none'; build?: string; pre?: string[]; post?: string[] };
   healthUrl?: string;
 }

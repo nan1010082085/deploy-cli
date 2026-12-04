@@ -46,6 +46,31 @@ describe('core/exec', () => {
     expect(execErr.result.stderr).toContain('timeout');
   });
 
+  it('超时失败信息含 stderr 摘要（终审 M1：不丢子进程 stderr）', async () => {
+    const err = await run(
+      'node',
+      ['-e', 'process.stderr.write("fatal: remote hung up\\n"); setTimeout(() => {}, 60000)'],
+      { timeoutMs: 200 },
+    ).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(ExecError);
+    const execErr = err as ExecError;
+    expect(execErr.message).toContain('timeout');
+    expect(execErr.message).toContain('fatal: remote hung up');
+  });
+
+  it('超时但 stderr 无输出时消息不带空摘要尾巴', async () => {
+    const err = await run('node', ['-e', 'setTimeout(() => {}, 60000)'], { timeoutMs: 200 }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    const execErr = err as ExecError;
+    // 无 stderr → 消息保持纯 timeout 行，不追加空摘要
+    expect(execErr.message).toBe('timeout: node -e setTimeout(() => {}, 60000)');
+  });
+
   it('onLine 回调抛异常不崩且不吞数据', async () => {
     const lines: string[] = [];
     // 单次 write 保证同行缓冲一次性到达，首行回调即抛

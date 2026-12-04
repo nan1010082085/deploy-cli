@@ -1,4 +1,5 @@
 import { createDocker, type DockerApi } from '../../core/docker';
+import { containerBelongsToProject } from '../../core/health';
 import { loadConfig } from '../../core/config';
 import type { ProjectConfig } from '../../types';
 
@@ -71,8 +72,12 @@ export async function ps(args: string[], options: PsCliOptions = {}): Promise<nu
     if (nameFilter) listOpts.name = nameFilter;
 
     const containers = await docker.listContainers(listOpts);
+    // 终审 M1：docker --filter name= 是子串匹配（`app` 会误伤 `myapp`/`application`），
+    // 与 status/deploy（containerBelongsToProject/findProjectContainers）同口径做精确名归属后过滤
+    const rows =
+      projectName === undefined ? containers : containers.filter((c) => containerBelongsToProject(c.name, projectName));
     log('NAME\tIMAGE\tSTATE\tPORTS');
-    for (const container of containers) {
+    for (const container of rows) {
       log(`${container.name}\t${container.image}\t${container.state}\t${container.ports}`);
     }
     return 0;

@@ -1,12 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'os';
 import { resolve } from 'path';
 import { parse as parseYaml } from 'yaml';
 import { runDeploy, type DeployEvent } from '../../src/core/deploy';
-import type { ExecResult, Runner } from '../../src/core/exec';
+import { COMPOSE_MARKER } from '../../src/core/project';
+import type { ExecOptions, ExecResult, Runner } from '../../src/core/exec';
 import type { ContainerInfo, DockerApi } from '../../src/core/docker';
 import type { NginxApi, NginxSiteSpec } from '../../src/core/nginx';
 import type { DeployYaml } from '../../src/core/types';
@@ -555,6 +556,103 @@ describe('core/deploy post 钩子（R10）', () => {
       const fail = events.find((e) => e.step === 'post' && e.status === 'fail');
       expect(fail?.line).toContain('false');
       expect(fail?.line).toContain('hook exploded');
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+describe('core/deploy image 型覆盖护栏（终审 M1）', () => {
+  const IMAGE_PROJECT: DeployYaml = {
+    name: 'deploy-cli-test',
+    type: 'image',
+    image: 'nginx:alpine',
+    deploy: { update: 'none' },
+  };
+
+  it('既有 docker-compose.yml 无 marker 头 → 拒绝覆盖：failedStep:up、文件不被动、composeUp 不调用', async () => {
+    const cwd = tmpDir();
+    const handmade = 'services:\n  handmade:\n    image: alpine\n';
+    writeFileSync(resolve(cwd, 'docker-compose.yml'), handmade, 'utf-8');
+    const { runner } = fakeRunner();
+    const dock = fakeDocker();
+    const { events, onEvent } = collectEvents();
+
+    const result = await runDeploy(IMAGE_PROJECT, {
+      cwd,
+      onEvent,
+      runner,
+      docker: dock.docker,
+      nginx: fakeNginx().nginx,
+    });
+
+    expect(result).toEqual({ ok: false, failedStep: 'up' });
+    const fail = events.find((e) => e.status === 'fail');
+    expect(fail?.line).toContain('拒绝覆盖');
+    expect(fail?.line).toContain('docker-compose.yml');
+    // 项目文件原样保留，docker 未被叫起
+    expect(readFileSync(resolve(cwd, 'docker-compose.yml'), 'utf-8')).toBe(handmade);
+    expect(dock.composeUp).toEqual([]);
+  });
+
+  it('既有文件带 marker 头 → 正常覆盖为新生成内容再 up', async () => {
+    const cwd = tmpDir();
+    writeFileSync(resolve(cwd, 'docker-compose.yml'), `${COMPOSE_MARKER}\nservices:\n  old:\n    image: old:1\n`, 'utf-8');
+    const { runner } = fakeRunner();
+    const dock = fakeDocker({ containers: [runningContainer('deploy-cli-test-1')] });
+    const { onEvent } = collectEvents();
+
+    const result = await runDeploy(IMAGE_PROJECT, {
+      cwd,
+      onEvent,
+      runner,
+      docker: dock.docker,
+      nginx: fakeNginx().nginx,
+    });
+
+    expect(result).toEqual({ ok: true });
+    const content = readFileSync(resolve(cwd, 'docker-compose.yml'), 'utf-8');
+    expect(content.startsWith(`${COMPOSE_MARKER}\n`)).toBe(true);
+    expect(content).toContain('nginx:alpine');
+    expect(content).not.toContain('old:1');
+    expect(dock.composeUp).toEqual([{ cwd, composeFile: 'docker-compose.yml' }]);
+  });
+});
+
+describe('core/deploy 步骤超时（终审 M1 防挂起）', () => {
+  it('流水线 shell-out 全部挂 timeoutMs（git/钩子/构建/启动/查询 600s），不注入 docker 时超时随 runner 传出', async () => {
+    const cwd = tmpDir();
+    const server = await startHttpServer();
+    try {
+      const calls: { cmd: string; args: string[]; opts?: ExecOptions }[] = [];
+      const runner: Runner = async (cmd, args, opts) => {
+        calls.push({ cmd, args, opts });
+        if (cmd === 'docker' && args[0] === 'ps') {
+          return {
+            code: 0,
+            stdout:
+              '{"ID":"abc123","Names":"deploy-cli-test-web-1","Image":"nginx:alpine","State":"running","Status":"Up","Ports":""}\n',
+            stderr: '',
+          };
+        }
+        return ok();
+      };
+      const project: DeployYaml = { ...COMPOSE_PROJECT, healthUrl: server.url };
+      const { onEvent } = collectEvents();
+
+      // 不注入 docker：compose/ps 走内部 createDocker(带超时包装的 runner)，可断言超时随命令传出
+      const result = await runDeploy(project, { cwd, onEvent, runner, nginx: fakeNginx().nginx });
+
+      expect(result).toEqual({ ok: true });
+      expect(calls.length).toBeGreaterThan(0);
+      for (const call of calls) {
+        expect(call.opts?.timeoutMs).toBe(600_000);
+      }
+      // 覆盖 git pull 与 docker compose build/up、docker ps 查询三类
+      expect(calls.some((c) => c.cmd === 'git')).toBe(true);
+      expect(calls.some((c) => c.cmd === 'docker' && c.args.includes('build'))).toBe(true);
+      expect(calls.some((c) => c.cmd === 'docker' && c.args.includes('up'))).toBe(true);
+      expect(calls.some((c) => c.cmd === 'docker' && c.args[0] === 'ps')).toBe(true);
     } finally {
       await server.close();
     }

@@ -6,3 +6,5 @@ if (argv.length === 0 || argv[0] === 'tui') {
   const cli = await import('./cli/index');
   process.exitCode = await cli.main(argv);
 }
+
+export {};

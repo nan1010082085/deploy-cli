@@ -126,13 +126,17 @@ export async function run(cmd: string, args: string[], opts: ExecOptions = {}): 
       settled = true;
       clearTimeout(timeoutTimer);
       clearTimeout(killTimer);
+      const stderr = err.flush();
       const result: ExecResult = {
         code: code ?? (timedOut ? 124 : 1),
         stdout: out.flush(),
-        stderr: err.flush() + timeoutNote,
+        stderr: stderr + timeoutNote,
       };
       if (timedOut) {
-        reject(new ExecError(`timeout: ${cmdLine}`, result));
+        // 超时消息附 stderr 摘要（终审 M1：纯 `timeout: <cmd>` 丢掉子进程 stderr，排查无线索）；
+        // 摘要只取真实捕获的 stderr，不含上面追加的 timeoutNote，避免消息里 timeout 行自我重复
+        const summary = stderrSummary(stderr);
+        reject(new ExecError(`timeout: ${cmdLine}${summary ? `: ${summary}` : ''}`, result));
         return;
       }
       resolve(result);

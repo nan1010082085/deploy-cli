@@ -61,14 +61,21 @@ describe('cli/ps', () => {
     expect(out[2]).toBe('n2\timg2\texited\t');
   });
 
-  it('--project 经注册表解析后按 name 过滤', async () => {
-    const { docker, record } = makeDocker();
-    const { log, error } = capture();
+  it('--project 精确名归属过滤：docker 子串预过滤 + containerBelongsToProject 后过滤（decoy 不误伤）', async () => {
+    const { docker, record } = makeDocker({
+      listContainers: async () => [
+        { id: 'a1', name: 'my-app-1', image: 'img', state: 'running', status: 'Up 2 hours', ports: '' },
+        // docker --filter name=my-app 子串命中，但非 my-app 项目容器，精确匹配须滤掉
+        { id: 'a2', name: 'my-application-1', image: 'img2', state: 'running', status: 'Up 1 hour', ports: '' },
+      ],
+    });
+    const { out, log, error } = capture();
 
     const code = await ps(['--project', 'my-app'], { docker, log, error, projects: () => PROJECTS });
 
     expect(code).toBe(0);
     expect(record.list).toEqual({ name: 'my-app' });
+    expect(out).toEqual(['NAME\tIMAGE\tSTATE\tPORTS', 'my-app-1\timg\trunning\t']);
   });
 
   it('--project 未命中注册表时报错退出 1', async () => {

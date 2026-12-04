@@ -1,9 +1,9 @@
-import { writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { run, type ExecResult, type Runner } from './exec';
 import { createDocker, execFailureMessage, type DockerApi } from './docker';
 import { createNginx, type NginxApi, type NginxSiteSpec } from './nginx';
-import { generateCompose } from './project';
+import { COMPOSE_MARKER, generateCompose, hasComposeMarker } from './project';
 import { findProjectContainers, httpProbe } from './health';
 import type { DeployYaml } from './types';
 
@@ -60,6 +60,16 @@ function expectOk(result: ExecResult, cmd: string, args: string[], hint?: string
 }
 
 /**
+ * 流水线步超时（终审 M1 明文落定：全部步骤都挂超时，不保留「构建步不设超时、靠 Ctrl-C」的无超时步——
+ * git pull 挂起不得永久挂死流水线；超时走 ExecError，消息含 stderr 摘要）。
+ * 长步 600s：update(git pull)/pre/post 钩子（可能跑迁移）/build/up（docker 构建与镜像拉取耗时不可控），
+ * docker 子进程（含 health 步的 docker ps 查询）同为 600s；
+ * 短步 120s：nginx 配置下发（nginx -t / reload / acme 签发）。
+ */
+const STEP_TIMEOUT_LONG_MS = 600_000;
+const STEP_TIMEOUT_SHORT_MS = 120_000;
+
+/**
  * 部署流水线（失败即停）：update(git pull) → pre → build → up → nginx → health → post(R10 上线后钩子)。
  * 步骤跳过口径：update 仅 deploy.update==='git-pull' 时执行（缺省/none 跳过）；pre/post 无钩子跳过；
  * static 型跳过 build/up（自定义 build 也不跑）；image 型无自定义 build 跳过 build（compose 文件在 up 步才生成）；
@@ -67,7 +77,10 @@ function expectOk(result: ExecResult, cmd: string, args: string[], hint?: string
  * 某步失败（含 Runner reject：spawn 失败/超时）→ 该步 fail 事件 + 后续步骤绝不执行。
  */
 export async function runDeploy(project: DeployYaml, opts: DeployOptions): Promise<DeployResult> {
-  const runner = opts.runner ?? run;
+  const rawRunner = opts.runner ?? run;
+  /** 给 shell-out 挂默认超时（终审 M1 防挂起）：调用方显式传 timeoutMs 时以其为准 */
+  const withTimeout = (ms: number): Runner => (cmd, args, o = {}) => rawRunner(cmd, args, { ...o, timeoutMs: o.timeoutMs ?? ms });
+  const runner = withTimeout(STEP_TIMEOUT_LONG_MS);
   const docker = opts.docker ?? createDocker(runner);
   const emit = opts.onEvent;
 
@@ -122,7 +135,14 @@ export async function runDeploy(project: DeployYaml, opts: DeployOptions): Promi
     const upFile = project.type === 'image' ? 'docker-compose.yml' : composeFile;
     const stopped = await step('up', `docker compose -f ${upFile} up -d`, async () => {
       if (project.type === 'image') {
-        writeFileSync(resolve(opts.cwd, upFile), generateCompose(project), 'utf-8');
+        // 终审 M1 护栏：既有同名文件非 deploy-cli 生成（无 marker 头）→ 拒绝覆盖，防绑架项目文件
+        const target = resolve(opts.cwd, upFile);
+        if (existsSync(target) && !hasComposeMarker(readFileSync(target, 'utf-8'))) {
+          throw new Error(
+            `${upFile} 已存在且非 deploy-cli 生成（缺 marker 头 "${COMPOSE_MARKER}"），拒绝覆盖；请改名/移走该文件，或改用 compose 型项目`,
+          );
+        }
+        writeFileSync(target, generateCompose(project), 'utf-8');
       }
       expectOk(await docker.composeUp(opts.cwd, upFile), 'docker', ['compose', '-f', upFile, 'up', '-d']);
     });
@@ -131,7 +151,7 @@ export async function runDeploy(project: DeployYaml, opts: DeployOptions): Promi
 
   if ((opts.applyNginx ?? true) && project.nginx) {
     const stopped = await step('nginx', undefined, async () => {
-      const api = opts.nginx ?? createNginx(runner);
+      const api = opts.nginx ?? createNginx(withTimeout(STEP_TIMEOUT_SHORT_MS));
       await api.applySite(buildSpec(project, false));
     });
     if (stopped) return stopped;
