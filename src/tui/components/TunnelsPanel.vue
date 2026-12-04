@@ -1,0 +1,69 @@
+<script setup lang="ts">
+import { ref, watch } from 'vue';
+import { Box, Text, useInput } from '@vue-tui/runtime';
+import { keyName } from '../composables/useKeymap';
+import type { TunnelState } from '../../types';
+
+/**
+ * Tunnels 面板（spec 6.4 面板 5）：旧 v0.1.0 TunnelPanel 迁移——j/k/s/x/a 语义原样保留。
+ * 只吃 ViewModel（rows）；动作经 emit 交 App 接线（useTunnels）。
+ */
+const props = defineProps<{ rows: readonly TunnelState[] }>();
+
+const emit = defineEmits<{
+  /** 项目动作出口：启动/停止选中隧道、全部启动（旧 s/x/a） */
+  start: [name: string];
+  stop: [name: string];
+  startAll: [];
+}>();
+
+const sel = ref(0);
+watch(
+  () => props.rows.length,
+  () => {
+    sel.value = Math.min(sel.value, Math.max(0, props.rows.length - 1));
+  },
+);
+
+useInput((event) => {
+  const name = keyName(event);
+  if (name === 'a') emit('startAll'); // 空列表同样发出（接收方自会空转）
+  if (props.rows.length === 0) return;
+  if (name === 'j' || name === 'down') sel.value = Math.min(sel.value + 1, props.rows.length - 1);
+  else if (name === 'k' || name === 'up') sel.value = Math.max(sel.value - 1, 0);
+  else if (name === 's') emit('start', props.rows[sel.value]!.name);
+  else if (name === 'x') emit('stop', props.rows[sel.value]!.name);
+});
+
+const STATUS_MARK: Record<TunnelState['status'], string> = {
+  running: '●',
+  error: '✗',
+  stopped: '○',
+};
+
+const STATUS_COLOR: Record<TunnelState['status'], 'green' | 'red' | 'gray'> = {
+  running: 'green',
+  error: 'red',
+  stopped: 'gray',
+};
+</script>
+
+<template>
+  <Box :flexDirection="'column'" :flexGrow="1" :borderStyle="'round'" :borderColor="'cyan'" :padding="1">
+    <Text bold color="cyan">5. Tunnels 隧道</Text>
+
+    <Text v-if="props.rows.length === 0" dimColor>（暂无隧道配置）</Text>
+    <Text v-if="props.rows.length === 0" dimColor>编辑 ~/.deploy-cli/config.json 添加</Text>
+
+    <Box v-for="(t, i) in props.rows" :key="t.name" :flexDirection="'row'" :flexShrink="0">
+      <Box :width="2"><Text :color="i === sel ? 'cyan' : undefined">{{ i === sel ? '>' : ' ' }}</Text></Box>
+      <Box :width="2"><Text :color="STATUS_COLOR[t.status]">{{ STATUS_MARK[t.status] }}</Text></Box>
+      <Box :width="24"><Text wrap="truncate" :bold="i === sel" :color="i === sel ? 'cyan' : undefined">{{ t.name }}</Text></Box>
+      <Box :flexShrink="0"><Text dimColor>:{{ t.localPort }} -> {{ t.remoteHost }}:{{ t.remotePort }}</Text></Box>
+      <Box :flexShrink="0"><Text v-if="t.autoStart" dimColor> (auto)</Text></Box>
+      <Box :flexGrow="1"><Text v-if="t.message" color="red" wrap="truncate"> {{ t.message }}</Text></Box>
+    </Box>
+
+    <Text dimColor>j/k 选择 · s 启动 · x 停止 · a 全部启动</Text>
+  </Box>
+</template>

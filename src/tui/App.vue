@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { onMounted, onUnmounted, ref, watch } from 'vue';
 import { Box, Text, useApp } from '@vue-tui/runtime';
 import ContainersPanel from './components/ContainersPanel.vue';
 import DeployPanel from './components/DeployPanel.vue';
 import OutputPanel from './components/OutputPanel.vue';
 import ProjectsPanel from './components/ProjectsPanel.vue';
+import ScriptsPanel from './components/ScriptsPanel.vue';
 import StatusPanel from './components/StatusPanel.vue';
 import StatusBar from './components/StatusBar.vue';
+import TunnelsPanel from './components/TunnelsPanel.vue';
 import WizardPanel from './components/WizardPanel.vue';
 import { useContainers } from './composables/useContainers';
 import { useDeployRun } from './composables/useDeployRun';
@@ -14,6 +16,8 @@ import { useHealth } from './composables/useHealth';
 import { PANEL_IDS, PANEL_TITLES, useKeymap, type PanelId } from './composables/useKeymap';
 import { useLogs } from './composables/useLogs';
 import { useProjects } from './composables/useProjects';
+import { useScripts } from './composables/useScripts';
+import { useTunnels } from './composables/useTunnels';
 import type { CreateResult } from './composables/useWizard';
 
 const { exit } = useApp();
@@ -39,6 +43,20 @@ const {
   failedStep: deployFailedStep,
   start: startDeploy,
 } = useDeployRun();
+const {
+  tunnels: tunnelRows,
+  start: startTunnel,
+  stop: stopTunnel,
+  startAll: startAllTunnels,
+  autoStart: autoStartTunnels,
+  cleanup: cleanupTunnels,
+} = useTunnels();
+const {
+  rows: scriptRows,
+  running: scriptRunning,
+  scan: scanScripts,
+  run: runScript,
+} = useScripts();
 
 const activePanel = ref<PanelId>('projects');
 const helpVisible = ref(false);
@@ -49,10 +67,23 @@ useKeymap({
     activePanel.value = panel;
     helpVisible.value = false;
   },
-  onQuit: () => exit(),
+  // q 干净退出（红线）：停全部隧道再退出（v0.1.0 cleanup 等价）
+  onQuit: () => {
+    cleanupTunnels();
+    exit();
+  },
   onHelp: () => {
     helpVisible.value = !helpVisible.value;
   },
+});
+
+// 启动即扫描脚本 + 隧道自动启动（v0.1.0 onMounted scan/autoStart 等价）；卸载清理兜底
+onMounted(() => {
+  scanScripts();
+  void autoStartTunnels();
+});
+onUnmounted(() => {
+  cleanupTunnels();
 });
 
 // 面板激活即刷新（含首屏）；快速连刷的竞态由各 composable 的 seq 守卫收敛
@@ -106,8 +137,6 @@ function onWizardClose(): void {
   wizardOpen.value = false;
   refreshProjects();
 }
-
-const panelTitle = computed(() => `${PANEL_IDS.indexOf(activePanel.value) + 1}. ${PANEL_TITLES[activePanel.value]}`);
 </script>
 
 <template>
@@ -118,7 +147,7 @@ const panelTitle = computed(() => `${PANEL_IDS.indexOf(activePanel.value) + 1}. 
       <Text dimColor>1 Projects · 2 Containers · 3 Deploy · 4 Status · 5 Tunnels · 6 Output</Text>
     </Box>
 
-    <!-- 主面板区：1/2/3/4/6 实装，5 Tunnels（T7）骨架占位；创建向导（n）打开时独占主区 -->
+    <!-- 主面板区：六面板全部实装（T7 隧道/脚本迁移收尾）；创建向导（n）打开时独占主区 -->
     <Box :flexDirection="'column'" :flexGrow="1" :paddingX="1">
       <WizardPanel v-if="wizardOpen" @created="onWizardCreated" @close="onWizardClose" />
       <ProjectsPanel
@@ -140,21 +169,28 @@ const panelTitle = computed(() => `${PANEL_IDS.indexOf(activePanel.value) + 1}. 
         @remove="(name) => onContainerAction('remove', name)"
         @refresh="refreshContainers"
       />
-      <DeployPanel
-        v-else-if="activePanel === 'deploy'"
-        :project-name="deployProject"
-        :steps="deploySteps"
-        :lines="deployLines"
-        :running="deployRunning"
-        :done="deployDone"
-        :failed-step="deployFailedStep"
-      />
-      <StatusPanel v-else-if="activePanel === 'status'" :rows="healthRows" :error="healthError" @refresh="refreshHealth" />
-      <OutputPanel v-else-if="activePanel === 'output'" :logs="logs" />
-      <Box v-else :flexDirection="'column'" :flexGrow="1" :borderStyle="'round'" :padding="1">
-        <Text bold color="cyan">{{ panelTitle }}</Text>
-        <Text dimColor>（骨架占位：面板内容随 M2 后续任务实现）</Text>
+      <!-- 面板 3 Deploy：流水线（T6）+ 脚本区（T7，v0.1.0 DeployPanel 语义）复合；
+           gap=0 + 脚本区单行空态：80x24 终端部署进行时 21 行恰好放下（部署框 15 + 脚本框 6） -->
+      <Box v-else-if="activePanel === 'deploy'" :flexDirection="'column'" :flexGrow="1" :gap="0">
+        <DeployPanel
+          :project-name="deployProject"
+          :steps="deploySteps"
+          :lines="deployLines"
+          :running="deployRunning"
+          :done="deployDone"
+          :failed-step="deployFailedStep"
+        />
+        <ScriptsPanel :rows="scriptRows" :running="scriptRunning" @run="runScript" @refresh="scanScripts" />
       </Box>
+      <StatusPanel v-else-if="activePanel === 'status'" :rows="healthRows" :error="healthError" @refresh="refreshHealth" />
+      <TunnelsPanel
+        v-else-if="activePanel === 'tunnels'"
+        :rows="tunnelRows"
+        @start="startTunnel"
+        @stop="stopTunnel"
+        @start-all="startAllTunnels"
+      />
+      <OutputPanel v-else-if="activePanel === 'output'" :logs="logs" />
     </Box>
 
     <!-- 帮助浮层（? 开关） -->

@@ -132,15 +132,18 @@ describe('tui App 键位交互冒烟（test host bridge）', () => {
     expect(frame).toContain('2. Containers 容器');
     expect(frame).not.toContain('1. Projects 项目');
 
-    // 3 Deploy：T6 实装（步骤条面板，无部署任务时为空态）
-    await bridge.writeInput('3');
-    expect(frame).toContain('3. Deploy 部署');
-    expect(frame).toContain('暂无部署任务');
-
+    // ? 帮助开关在 Containers 面板验证（T7：面板 3 复合 [流水线+脚本区] 后 80x24 测试宿主
+    // 里 in-flow 帮助浮层会挤扁面板排版——帮助浮层完善随 T8；此处验行为，不在 24 行验浮层排版）
     await bridge.writeInput('?');
     expect(frame).toContain('快捷键帮助');
     await bridge.writeInput('?');
     expect(frame).not.toContain('快捷键帮助');
+
+    // 3 Deploy：T6 流水线 + T7 脚本区复合（无部署任务时流水线空态 + 脚本扫描列表）
+    await bridge.writeInput('3');
+    expect(frame).toContain('3. Deploy 部署');
+    expect(frame).toContain('暂无部署任务');
+    expect(frame).toContain('Scripts 脚本（deploy/ 目录）');
 
     await bridge.writeInput('q');
     await app.waitUntilExit(); // exit() 无 error → resolve；带 error 会 reject 令本用例失败

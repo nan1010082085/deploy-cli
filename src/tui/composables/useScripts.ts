@@ -1,0 +1,77 @@
+import { ref, type Ref } from 'vue';
+import { loadConfig } from '../../core/config';
+import { discoverScripts, runDeployScript, saveScriptResult } from '../../core/deploy';
+import type { AppConfig, DeployScript } from '../../types';
+import { useLogs } from './useLogs';
+
+export interface UseScriptsOpts {
+  /** 配置读取（默认 loadConfig；测试注入） */
+  load?: () => AppConfig;
+  /** 脚本执行（默认 core runDeployScript；测试注入） */
+  run?: typeof runDeployScript;
+}
+
+export interface UseScriptsReturn {
+  /** 脚本行（ScriptsPanel 的 ViewModel；lastRun/lastResult 就地回写） */
+  readonly rows: Ref<DeployScript[]>;
+  /** 运行中脚本 key（project/name）；null=空闲（同一时刻仅一个脚本——v0.1.0 等价） */
+  readonly running: Ref<string | null>;
+  /** 扫描全部项目 deploy/ 目录（旧 r 重扫语义） */
+  scan(): void;
+  /** 执行脚本（旧 Enter 空参 / p 传参）；Promise 在脚本进程退出时落定 */
+  run(script: DeployScript, args?: string[]): Promise<void>;
+}
+
+/**
+ * Scripts 面板数据面（M2-T7，自 v0.1.0 useDeploy + deploy-runner 迁移）：
+ * 扫描各项目 deploy/ 目录 → 行；执行走 core runDeployScript，输出/结果日志口径与 v0.1.0 逐字一致。
+ */
+export function useScripts(opts: UseScriptsOpts = {}): UseScriptsReturn {
+  const { info, success, warn, error: logError } = useLogs();
+  const config = opts.load ? opts.load() : loadConfig();
+  const rows = ref<DeployScript[]>([]);
+  const running = ref<string | null>(null);
+
+  function scan(): void {
+    const all: DeployScript[] = [];
+    for (const project of config.projects) {
+      all.push(...discoverScripts(project));
+    }
+    rows.value = all;
+    info(`扫描完成: ${config.projects.length} 个项目, ${all.length} 个脚本`);
+  }
+
+  function run(script: DeployScript, args: string[] = []): Promise<void> {
+    const key = `${script.project}/${script.name}`;
+    if (running.value !== null) {
+      warn(`已有脚本在运行: ${running.value}`);
+      return Promise.resolve();
+    }
+
+    running.value = key;
+    info(`▸ ${key}${args.length ? ' ' + args.join(' ') : ''}`);
+
+    return new Promise<void>((settle) => {
+      (opts.run ?? runDeployScript)(
+        script,
+        args,
+        (line) => {
+          info(`  ${line}`);
+        },
+        (code) => {
+          const ok = code === 0;
+          saveScriptResult(script, ok);
+          if (ok) {
+            success(`✓ ${key} 完成`);
+          } else {
+            logError(`✗ ${key} 失败 (exit ${code})`);
+          }
+          running.value = null;
+          settle();
+        },
+      );
+    });
+  }
+
+  return { rows, running, scan, run };
+}

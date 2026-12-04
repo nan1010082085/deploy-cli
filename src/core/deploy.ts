@@ -1,11 +1,14 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { dirname, join, resolve } from 'node:path';
 import { run, type ExecResult, type Runner } from './exec';
 import { createDocker, execFailureMessage, type DockerApi } from './docker';
 import { createNginx, type NginxApi, type NginxSiteSpec } from './nginx';
+import { expandPath } from './config';
 import { COMPOSE_MARKER, generateCompose, hasComposeMarker } from './project';
 import { findProjectContainers, httpProbe } from './health';
 import type { DeployYaml } from './types';
+import type { DeployScript, ProjectConfig } from '../types';
 
 /** 流水线步骤：R10 裁定在 brief 冻结接口上扩 'post'（上线后钩子，health 之后） */
 export type StepName = 'update' | 'pre' | 'build' | 'up' | 'nginx' | 'health' | 'post';
@@ -196,4 +199,74 @@ export async function runDeploy(project: DeployYaml, opts: DeployOptions): Promi
   }
 
   return { ok: true };
+}
+
+// ---------- deploy/ 目录脚本（v0.1.0 deploy-runner 并入，M2-T7 迁移非重写） ----------
+// 模块边界注记：spec 6.5「deploy/ 目录脚本保留为项目自定义动作入口」——扫描/执行语义原样自
+// src/lib/deploy-runner.ts 迁入（归 deploy 域），Scripts 面板（useScripts）为唯一消费方。
+
+/** 扫描项目的部署脚本（v0.1.0 discoverScripts 迁移：*.sh 按名排序，目录不存在=空表） */
+export function discoverScripts(project: ProjectConfig): DeployScript[] {
+  const projectPath = expandPath(project.path);
+  const deployPath = resolve(projectPath, project.deployDir);
+
+  let files: string[];
+  try {
+    files = readdirSync(deployPath);
+  } catch {
+    return [];
+  }
+
+  return files
+    .filter((f) => f.endsWith('.sh'))
+    .map((f) => ({
+      project: project.name,
+      name: f,
+      path: join(deployPath, f),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** 执行部署脚本（v0.1.0 runDeployScript 迁移：cwd=deploy 目录，stdout/stderr 逐行回调，exit 回调收尾） */
+export function runDeployScript(
+  script: DeployScript,
+  args: string[],
+  onOutput: (line: string) => void,
+  onExit: (code: number | null) => void,
+): void {
+  // 脚本路径: projectPath/deploy/script.sh
+  // cwd 设为 deploy 目录，与直接 `cd deploy && bash deploy.sh` 行为一致
+  const cwd = dirname(script.path);
+
+  const child = spawn('bash', [script.name, ...args], {
+    cwd,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env },
+  });
+
+  const handleStream = (stream: NodeJS.ReadableStream) => {
+    let buffer = '';
+    stream.on('data', (chunk: Buffer) => {
+      buffer += chunk.toString();
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        if (line.trim()) onOutput(line);
+      }
+    });
+    stream.on('end', () => {
+      if (buffer.trim()) onOutput(buffer);
+    });
+  };
+
+  handleStream(child.stdout);
+  handleStream(child.stderr);
+
+  child.on('exit', onExit);
+}
+
+/** 记录脚本执行结果（v0.1.0 saveScriptResult 迁移：就地更新 lastRun/lastResult） */
+export function saveScriptResult(script: DeployScript, success: boolean): void {
+  script.lastRun = new Date().toISOString();
+  script.lastResult = success ? 'success' : 'fail';
 }
