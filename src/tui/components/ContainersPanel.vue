@@ -27,13 +27,18 @@ const emit = defineEmits<{
   refresh: [];
 }>();
 
-const ACTION_LABEL = { restart: '重启', stop: '停止', remove: '删除' } as const;
-type PendingAction = keyof typeof ACTION_LABEL;
+/** 确认文案（R18：删除=停止并强制删除，文案与语义一致） */
+const CONFIRM_MESSAGE = {
+  restart: (name: string) => `确认重启容器 ${name}？`,
+  stop: (name: string) => `确认停止容器 ${name}？`,
+  remove: (name: string) => `将停止并强制删除容器 ${name}？`,
+} as const;
+type PendingAction = keyof typeof CONFIRM_MESSAGE;
 
 const sel = ref(0);
 const pending = ref<{ action: PendingAction; name: string } | null>(null);
 const confirmMessage = computed(() =>
-  pending.value === null ? '' : `确认${ACTION_LABEL[pending.value.action]}容器 ${pending.value.name}？`,
+  pending.value === null ? '' : CONFIRM_MESSAGE[pending.value.action](pending.value.name),
 );
 
 watch(

@@ -164,7 +164,7 @@ describe('tui/useContainers 容器列表/动作/日志跟随', () => {
     expect(error.value).toContain('docker 不可用');
   });
 
-  it('restart/stop/remove 转发 docker 并返回 ExecResult', async () => {
+  it('restart/stop/remove 转发 docker 并返回 ExecResult（R18：force 透传）', async () => {
     const calls: string[] = [];
     const docker = fakeDocker({
       async restart(n) {
@@ -185,8 +185,9 @@ describe('tui/useContainers 容器列表/动作/日志跟随', () => {
     const result = await restart('web-1');
     await stop('db-1');
     await remove('old-1');
+    await remove('old-2', { force: true });
 
-    expect(calls).toEqual(['restart:web-1', 'stop:db-1', 'remove:old-1:false']);
+    expect(calls).toEqual(['restart:web-1', 'stop:db-1', 'remove:old-1:false', 'remove:old-2:true']);
     expect(result.stdout).toBe('restarted');
   });
 
@@ -453,7 +454,7 @@ describe('tui/ContainersPanel', () => {
     const c = await mountWithProps(ContainersPanel, { ...props });
     await c.write('j');
     await c.write('x');
-    expect(c.frame()).toContain('确认删除容器 db-1？');
+    expect(c.frame()).toContain('将停止并强制删除容器 db-1？');
     await c.write('y');
     expect(removed).toEqual(['db-1']);
   });
@@ -480,7 +481,7 @@ describe('tui/ContainersPanel', () => {
     await b.write('n'); // 取消
     expect(removed).toEqual([]);
     await b.write('x'); // 重新发起
-    expect(b.frame()).toContain('确认删除容器 web-1？');
+    expect(b.frame()).toContain('将停止并强制删除容器 web-1？');
     await b.write('y');
     expect(removed).toEqual(['web-1']);
 

@@ -3,6 +3,9 @@ import { PassThrough } from 'node:stream';
 import { createApp, renderToString, type TuiInputEvent } from '@vue-tui/runtime';
 import { createTestHostBridge } from '@vue-tui/runtime/internal/testing';
 // ---- Task 5 起 App 装配 useProjects/useContainers：core 依赖全 mock，杜绝真实 config 读取与 docker spawn ----
+const mockDocker = vi.hoisted(() => ({
+  removeCalls: [] as [string, { force?: boolean } | undefined][],
+}));
 vi.mock('../../src/core/config', () => ({
   loadConfig: () => ({ servers: [], tunnels: [], projects: [] }),
   saveConfig: () => {},
@@ -19,7 +22,10 @@ vi.mock('../../src/core/docker', () => ({
     composeBuild: async () => ({ code: 0, stdout: '', stderr: '' }),
     restart: async () => ({ code: 0, stdout: '', stderr: '' }),
     stop: async () => ({ code: 0, stdout: '', stderr: '' }),
-    remove: async () => ({ code: 0, stdout: '', stderr: '' }),
+    remove: async (name: string, o?: { force?: boolean }) => {
+      mockDocker.removeCalls.push([name, o]);
+      return { code: 0, stdout: '', stderr: '' };
+    },
   }),
 }));
 import App from '../../src/tui/App.vue';
@@ -152,10 +158,10 @@ describe('tui App 键位交互冒烟（test host bridge）', () => {
     await app.waitUntilRenderFlush();
     expect(frame).toContain('deploy-cli-test-m1'); // 行已加载
     await bridge.writeInput('x'); // 弹确认删除
-    expect(frame).toContain('确认删除容器 deploy-cli-test-m1？');
+    expect(frame).toContain('将停止并强制删除容器 deploy-cli-test-m1？');
 
     await bridge.writeInput('3'); // 全局键停用：不切 Deploy
-    expect(frame).toContain('确认删除容器 deploy-cli-test-m1？');
+    expect(frame).toContain('将停止并强制删除容器 deploy-cli-test-m1？');
     expect(frame).not.toContain('骨架占位');
 
     await bridge.writeInput('q'); // 全局键停用：不退出
@@ -163,10 +169,33 @@ describe('tui App 键位交互冒烟（test host bridge）', () => {
     expect(exited).toBe(false);
 
     await bridge.writeInput('n'); // 取消 → 弹窗关
-    expect(frame).not.toContain('确认删除容器');
+    expect(frame).not.toContain('将停止并强制删除');
 
     await bridge.writeInput('3'); // 恢复：可切面板
     expect(frame).toContain('骨架占位');
+
+    await bridge.writeInput('q');
+    await app.waitUntilExit();
+  });
+
+  it('R18：x 确认后 remove 带 force:true 透传 DockerApi（运行中容器删除）', async () => {
+    mockDocker.removeCalls.length = 0;
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    let frame = '';
+    const bridge = createTestHostBridge({ onFrame: (f) => (frame = f.dynamic) });
+    const app = createApp(App);
+    bridge.mount(app, { stdin, stdout, color: false });
+    await app.waitUntilRenderFlush();
+
+    await bridge.writeInput('2'); // Containers（mock 行为 running 态）
+    await app.waitUntilRenderFlush();
+    await bridge.writeInput('x');
+    expect(frame).toContain('将停止并强制删除容器 deploy-cli-test-m1？'); // 文案与强制语义一致
+    await bridge.writeInput('y');
+    await new Promise((resolve) => setTimeout(resolve, 100)); // 等动作链（remove→刷新）落定
+
+    expect(mockDocker.removeCalls).toEqual([['deploy-cli-test-m1', { force: true }]]);
 
     await bridge.writeInput('q');
     await app.waitUntilExit();

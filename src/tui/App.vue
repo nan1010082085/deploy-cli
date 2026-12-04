@@ -58,7 +58,8 @@ const ACTION_LABEL = { restart: '重启', stop: '停止', remove: '删除' } as 
 async function onContainerAction(action: 'restart' | 'stop' | 'remove', name: string): Promise<void> {
   info(`${ACTION_LABEL[action]}容器: ${name}`);
   try {
-    const result = action === 'restart' ? await restart(name) : action === 'stop' ? await stop(name) : await remove(name);
+    // R18：删除带 force（确认弹窗文案「将停止并强制删除」——running 容器 rm 无 force 必败）
+    const result = action === 'restart' ? await restart(name) : action === 'stop' ? await stop(name) : await remove(name, { force: true });
     if (result.code === 0) {
       success(`${ACTION_LABEL[action]}容器成功: ${name}`);
       await refreshContainers();
