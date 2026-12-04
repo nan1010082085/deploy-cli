@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import { Box, Text, useInput } from '@vue-tui/runtime';
-import { keyName } from '../composables/useKeymap';
+import { keyName, PANEL_KEY_HINTS } from '../composables/useKeymap';
 import type { ProjectRowVm } from '../composables/useProjects';
 
 /**
@@ -66,6 +66,6 @@ useInput((event) => {
       <Box :flexGrow="1"><Text wrap="truncate" color="red">{{ row.error ?? '' }}</Text></Box>
     </Box>
 
-    <Text dimColor>j/k 选择 · n 新建（创建向导） · d 部署 · r 脚本 · f 刷新</Text>
+    <Text dimColor>{{ PANEL_KEY_HINTS.projects }}</Text>
   </Box>
 </template>

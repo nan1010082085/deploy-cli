@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Box, Text, useInput } from '@vue-tui/runtime';
-import { keyName } from '../composables/useKeymap';
+import { keyName, PANEL_KEY_HINTS } from '../composables/useKeymap';
 import type { HealthRowVm } from '../composables/useHealth';
 
 /**
@@ -56,6 +56,6 @@ useInput((event) => {
       <Text v-if="row.error !== undefined" color="red">{{ row.error }}</Text>
     </template>
 
-    <Text dimColor>f 刷新</Text>
+    <Text dimColor>{{ PANEL_KEY_HINTS.status }}</Text>
   </Box>
 </template>

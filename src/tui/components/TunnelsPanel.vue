@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import { Box, Text, useInput } from '@vue-tui/runtime';
-import { keyName } from '../composables/useKeymap';
+import { keyName, PANEL_KEY_HINTS } from '../composables/useKeymap';
 import ConfirmModal from './ConfirmModal.vue';
 import type { TunnelState } from '../../types';
 
@@ -77,7 +77,7 @@ const STATUS_COLOR: Record<TunnelState['status'], 'green' | 'red' | 'gray'> = {
       <Box :flexGrow="1"><Text v-if="t.message" color="red" wrap="truncate"> {{ t.message }}</Text></Box>
     </Box>
 
-    <Text dimColor>j/k 选择 · s 启动 · x 停止（确认） · a 全部启动</Text>
+    <Text dimColor>{{ PANEL_KEY_HINTS.tunnels }}</Text>
 
     <ConfirmModal
       :visible="pendingStop !== null"

@@ -184,6 +184,33 @@ describe('tui/useTunnels 隧道数据面', () => {
     expect(useLogs().logs.value.map((l) => [l.level, l.message])).toContainEqual(['warn', '隧道 "web" 已在运行']);
   });
 
+  it('T7#3 starting 拦截：连接建立期重复按 s 不建双连接（warn「正在连接中」、manager.start 只一次）', async () => {
+    const fake = fakeManager(makeRows());
+    // 悬停「连接建立中」：manager.start 在 gate 放行前不落定（模拟 SSH 握手窗口——v0.1.0 继承竞态）
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const invoked: string[] = [];
+    const origStart = fake.start.bind(fake);
+    fake.start = async (name: string) => {
+      invoked.push(name);
+      await gate;
+      await origStart(name);
+    };
+    const { tunnels, start } = useTunnels({ load: configOf, manager: fake });
+
+    const first = start('db');
+    const second = start('db'); // 握手窗口内重复按 s
+    await new Promise((resolve) => setTimeout(resolve, 0)); // 排空微任务（不等在途连接落定）
+
+    expect(invoked).toEqual(['db']); // manager.start 只发一次（不建双连接）
+    expect(useLogs().logs.value.map((l) => [l.level, l.message])).toContainEqual(['warn', '隧道 "db" 正在连接中']);
+
+    release();
+    await Promise.all([first, second]);
+    expect(fake.calls.start).toEqual(['db']);
+    expect(tunnels.value.find((t) => t.name === 'db')!.status).toBe('running');
+  });
+
   it('start 失败：error 日志「启动失败」+ 行转 error 带原因', async () => {
     const fake = fakeManager(makeRows(), { startErrors: { db: 'boom' } });
     const { tunnels, start } = useTunnels({ load: configOf, manager: fake });

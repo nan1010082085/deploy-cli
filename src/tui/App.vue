@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Box, Text, useApp } from '@vue-tui/runtime';
 import ContainersPanel from './components/ContainersPanel.vue';
 import DeployPanel from './components/DeployPanel.vue';
@@ -13,7 +13,7 @@ import WizardPanel from './components/WizardPanel.vue';
 import { useContainers } from './composables/useContainers';
 import { useDeployRun } from './composables/useDeployRun';
 import { useHealth } from './composables/useHealth';
-import { PANEL_IDS, PANEL_TITLES, useKeymap, type PanelId } from './composables/useKeymap';
+import { OVERLAY_KEY_HINTS, PANEL_IDS, PANEL_KEY_HINTS, PANEL_TITLES, useKeymap, type PanelId } from './composables/useKeymap';
 import { useLogs } from './composables/useLogs';
 import { useProjects } from './composables/useProjects';
 import { useScripts } from './composables/useScripts';
@@ -64,6 +64,13 @@ const helpVisible = ref(false);
 const wizardOpen = ref(false);
 /** R20：脚本浮层目标项目名（null=浮层关） */
 const scriptsFor = ref<string | null>(null);
+
+/** 状态栏上下文键位（T8）：浮层/向导打开时覆盖面板 hint，防显示过期键位 */
+const statusHint = computed<string | undefined>(() => {
+  if (wizardOpen.value) return OVERLAY_KEY_HINTS.wizard.keys;
+  if (scriptsFor.value !== null) return OVERLAY_KEY_HINTS.scripts.keys;
+  return undefined;
+});
 
 useKeymap({
   onPanel: (panel) => {
@@ -178,6 +185,13 @@ function onWizardClose(): void {
         @refresh="onScriptRefresh"
         @close="scriptsFor = null"
       />
+      <!-- 帮助浮层（? 开关）：快捷键表=全局 + 六面板 + 浮层/弹窗三段（T8 与实际键位逐一核对，同源 useKeymap 常量）；独占主区防 80x24 溢出 -->
+      <Box v-else-if="helpVisible" :flexDirection="'column'" :borderStyle="'round'" :borderColor="'yellow'" :padding="1">
+        <Text bold color="yellow">快捷键帮助</Text>
+        <Text>全局: 1-6 切换面板 · q 退出（停全部隧道） · ? 打开/关闭帮助</Text>
+        <Text v-for="(id, i) in PANEL_IDS" :key="id">{{ i + 1 }} {{ PANEL_TITLES[id] }}: {{ PANEL_KEY_HINTS[id] }}</Text>
+        <Text v-for="item in Object.values(OVERLAY_KEY_HINTS)" :key="item.label">{{ item.label }}: {{ item.keys }}</Text>
+      </Box>
       <ProjectsPanel
         v-else-if="activePanel === 'projects'"
         :rows="projectRows"
@@ -219,14 +233,7 @@ function onWizardClose(): void {
       <OutputPanel v-else-if="activePanel === 'output'" :logs="logs" />
     </Box>
 
-    <!-- 帮助浮层（? 开关） -->
-    <Box v-if="helpVisible" :flexDirection="'column'" :borderStyle="'round'" :borderColor="'yellow'" :padding="1" :marginX="1">
-      <Text bold color="yellow">快捷键帮助</Text>
-      <Text v-for="(id, i) in PANEL_IDS" :key="id">{{ i + 1 }} {{ PANEL_TITLES[id] }}</Text>
-      <Text>? 打开/关闭帮助 │ q 退出</Text>
-    </Box>
-
     <!-- 底部状态栏 -->
-    <StatusBar :active-panel="activePanel" :help-visible="helpVisible" />
+    <StatusBar :active-panel="activePanel" :help-visible="helpVisible" :hint="statusHint" />
   </Box>
 </template>

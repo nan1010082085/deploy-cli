@@ -2,7 +2,7 @@
 import { shallowRef } from 'vue';
 import { Box, Text, useInput } from '@vue-tui/runtime';
 import { ScrollBox, type ScrollBoxExpose } from '@vue-tui/components';
-import { keyName } from '../composables/useKeymap';
+import { keyName, PANEL_KEY_HINTS } from '../composables/useKeymap';
 import type { LogEntry } from '../../types';
 
 /**
@@ -41,6 +41,6 @@ const LEVEL_COLOR: Record<LogEntry['level'], 'green' | 'yellow' | 'red' | undefi
         </Text>
       </Box>
     </ScrollBox>
-    <Text dimColor>g/G 到顶/底 · ↑/↓ 逐行滚动</Text>
+    <Text dimColor>{{ PANEL_KEY_HINTS.output }}</Text>
   </Box>
 </template>

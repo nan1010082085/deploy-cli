@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { Box, Text, useInput } from '@vue-tui/runtime';
-import { keyName } from '../composables/useKeymap';
+import { keyName, PANEL_KEY_HINTS } from '../composables/useKeymap';
 import ConfirmModal from './ConfirmModal.vue';
 import type { ContainerRowVm } from '../composables/useContainers';
 
@@ -97,7 +97,7 @@ function onConfirm(): void {
     </Box>
 
     <Text v-if="props.following !== undefined" color="green">日志跟随中: {{ props.following }}</Text>
-    <Text dimColor>j/k 选择 · l 日志 · r 重启 · s 停止 · x 删除 · f 刷新</Text>
+    <Text dimColor>{{ PANEL_KEY_HINTS.containers }}</Text>
 
     <ConfirmModal :visible="pending !== null" :message="confirmMessage" @confirm="onConfirm" @cancel="pending = null" />
   </Box>

@@ -12,6 +12,7 @@ import { status } from './commands/status';
 const USAGE = `用法:
   deploy-cli            启动交互式 TUI
   deploy-cli tui        启动交互式 TUI
+  deploy-cli --tui-next 启动交互式 TUI（预览开关别名，与缺省同义）
   deploy-cli doctor     环境自检
   deploy-cli ps         列出容器（--help 看示例）
   deploy-cli logs       查看容器日志（--help 看示例）

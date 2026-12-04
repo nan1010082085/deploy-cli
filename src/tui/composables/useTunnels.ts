@@ -14,7 +14,7 @@ export interface UseTunnelsOpts {
 export interface UseTunnelsReturn {
   /** 隧道状态行（TunnelsPanel 的 ViewModel） */
   readonly tunnels: Ref<TunnelState[]>;
-  /** 启动命名隧道（旧 useTunnels.start 语义：缺服务器/重复启动记日志不启动，失败记 error 行） */
+  /** 启动命名隧道（旧 useTunnels.start 语义：缺服务器/重复启动记日志不启动，失败记 error 行；T7#3：连接建立期重复调用只 warn 不建双连接） */
   start(name: string): Promise<void>;
   /** 停止命名隧道（无条件记「已停止」——v0.1.0 等价） */
   stop(name: string): void;
@@ -37,6 +37,8 @@ export function useTunnels(opts: UseTunnelsOpts = {}): UseTunnelsReturn {
   const config = opts.load ? opts.load() : loadConfig();
   const manager = opts.manager ?? createTunnelManager(config);
   const tunnels = ref<TunnelState[]>(manager.states());
+  /** 连接建立中的隧道名（T7#3 安全增强：握手窗口内重复按 s 拦截，不建双连接——v0.1.0 继承竞态） */
+  const starting = new Set<string>();
 
   // 事件 relay：log → 全局日志；stopped（SSH 断开/错误）→ 行刷新
   manager.onEvent((event) => {
@@ -62,13 +64,21 @@ export function useTunnels(opts: UseTunnelsOpts = {}): UseTunnelsReturn {
       warn(`隧道 "${name}" 已在运行`);
       return;
     }
+    if (starting.has(name)) {
+      // T7#3：连接建立期重复按 s 只 warn 不二次连接（v0.1.0 继承竞态：会开双 SSH 连接）
+      warn(`隧道 "${name}" 正在连接中`);
+      return;
+    }
     const row = tunnels.value.find((t) => t.name === name);
     if (row) row.status = 'running'; // 乐观置运行（v0.1.0 等价）
+    starting.add(name);
     try {
       await manager.start(name);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       logError(`隧道 "${name}" 启动失败: ${message}`);
+    } finally {
+      starting.delete(name);
     }
     tunnels.value = manager.states();
   }

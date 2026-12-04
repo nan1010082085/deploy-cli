@@ -19,6 +19,26 @@ export const PANEL_TITLES: Record<PanelId, string> = {
 export type KeyAction = { kind: 'panel'; panel: PanelId } | { kind: 'quit' } | { kind: 'help' };
 
 /**
+ * 面板动作键提示（帮助/状态栏/面板 footer 同源——T8 快捷键表与实际键位逐一核对后收拢单一真相）。
+ * 改键必须同步对应面板 useInput handler；tests/tui/help.test.ts 锚定表文完整性与表-实一致核对。
+ */
+export const PANEL_KEY_HINTS: Record<PanelId, string> = {
+  projects: 'j/k 选择 · n 新建（创建向导） · d 部署 · r 脚本 · f 刷新',
+  containers: 'j/k 选择 · l 日志 · r 重启 · s 停止 · x 删除 · f 刷新',
+  deploy: '（只读步骤流，无动作键）',
+  status: 'f 刷新',
+  tunnels: 'j/k 选择 · s 启动 · x 停止（确认） · a 全部启动',
+  output: 'g/G 到顶/底 · ↑/↓ 逐行滚动',
+};
+
+/** 浮层/弹窗键位（帮助表第三段；keys 另供状态栏在浮层/向导打开时复用——80 列可容，行内提示见各自 footer） */
+export const OVERLAY_KEY_HINTS = {
+  scripts: { label: '脚本浮层（Projects r）', keys: 'j/k 选择 · Enter/p 执行（均需 y 确认） · f 重扫 · Esc 返回' },
+  wizard: { label: '创建向导（Projects n）', keys: 'j/k/tab 移动 · 输入即编辑 · enter 前进 · c 重检 compose · esc 返回' },
+  confirm: { label: '确认弹窗', keys: 'y/enter 确认 · n/escape 取消（期间 1-6/q/? 停用）' },
+} as const;
+
+/**
  * 键名归一（R16 事件模型，面板/弹窗共用）：text 事件取 text、key 事件取 character ?? name。
  * 多字符文本（粘贴/连打）与 paste 不归一，防误触；命名键（enter/escape/up…）原样返回 name。
  */
