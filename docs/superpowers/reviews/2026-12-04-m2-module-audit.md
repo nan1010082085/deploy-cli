@@ -12,8 +12,8 @@
 
 | ID | 级别 | 摘要 | 位置 | 去向 |
 |----|------|------|------|------|
-| F1 | Important | doctor 证书工具探测（PATH `acme.sh`）与 requestCert 实际路径（`/root/.acme.sh/acme.sh`）不一致，假警告/假绿 | `src/cli/commands/doctor.ts:94` vs `src/core/nginx.ts:224-225` | 随批修（Task 2） |
-| F2 | Important | doctor 写权限检查硬编码 `sites-available`，与 nginx 双布局探测（sites/conf.d）不一致，且漏检 sites-enabled 软链写权限 | `src/cli/commands/doctor.ts:10,87-91` vs `src/core/nginx.ts:110-118,189-190` | 随批修（Task 2） |
+| F1 | Important | doctor 证书工具探测（PATH `acme.sh`）与 requestCert 实际路径（`/root/.acme.sh/acme.sh`）不一致，假警告/假绿。**服务器已复现**：pyflow.icu 上 `test -x /root/.acme.sh/acme.sh` 通过，doctor 却报「未检测到 acme.sh / certbot」 | `src/cli/commands/doctor.ts:94` vs `src/core/nginx.ts:224-225` | 随批修（Task 2） |
+| F2 | Important | doctor 写权限检查硬编码 `sites-available`，与 nginx 双布局探测（sites/conf.d）不一致，且漏检 sites-enabled 软链写权限。**服务器已复现**：pyflow.icu 无 sites-enabled（resolveNginxPaths→conf.d 模式，实际写 `/etc/nginx/conf.d`），doctor 却只查 sites-available 可写 | `src/cli/commands/doctor.ts:10,87-91` vs `src/core/nginx.ts:110-118,189-190` | 随批修（Task 2） |
 | F3 | Important | requestCert 返回的 acme.sh 证书路径假设 `<domain>/` 目录；acme.sh 默认 EC 密钥落 `<domain>_ecc/`，路径落空后在 nginx -t 才炸、误导排查 | `src/core/nginx.ts:232-236` | 随批修（Task 2） |
 | F4 | Important | 项目 name（=nginx slug）未在 loadProject/project add 校验，到 nginx 步才被 validateSlug 拒，此时 build/up 已完成（部分上线） | `src/core/project.ts:50-61`（name 只查非空）、`src/core/nginx.ts:48-52`、`src/core/deploy.ts:133-158` | 随批修（建议并入 T2#6 同批） |
 | F5 | Important | ps/status/logs 的 docker 调用无超时（裸 `run`），docker daemon 挂起时 CLI 永久挂起；与 doctor 10s、流水线 600s 的防挂起口径不一致 | `src/cli/commands/ps.ts:57`、`src/cli/commands/logs.ts:63`、`src/core/health.ts:86-88` | 随批修（Task 2；logs --follow 需保持无超时） |
@@ -26,7 +26,7 @@
 | F12 | Minor | `'tui'` 分发在 bin.ts、USAGE 在 cli/index.ts；`main(['tui'])` 会报「未知命令: tui」，入口职责划分将在 Task 4/7 扩 bin 时放大 | `src/bin.ts:4-5`、`src/cli/index.ts:10-11,43-46` | 结构性（交 Task 4/7） |
 | F13 | Minor | `runDeploy` 内 `buildSpec(project, false)` 硬编码带 ssl；deploy 无 `--no-ssl` 等价开关，acme 项目部署必须走签发（想 HTTP-only 只能 `--no-nginx` 绕行） | `src/core/deploy.ts:155` | 随批修（可选，加透传或 USAGE 说明） |
 
-**统计（新增）：Critical 0 / Important 5 / Minor 8**；随批修 10 条（F1-F9、F11、F13），结构性 2 条（F10、F12）。
+**统计（新增）：Critical 0 / Important 5 / Minor 8**；随批修 11 条（F1-F9、F11、F13），结构性 2 条（F10、F12）。
 
 ---
 
