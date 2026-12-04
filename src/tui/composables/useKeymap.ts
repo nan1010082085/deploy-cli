@@ -1,3 +1,4 @@
+import { onScopeDispose, ref, toValue, watch, type MaybeRefOrGetter } from 'vue';
 import { useInput, type TuiInputEvent } from '@vue-tui/runtime';
 
 /** 六面板（spec 6.4）：键位 1-6 与数组序一一对应 */
@@ -49,9 +50,30 @@ export interface KeymapHandlers {
   onHelp: () => void;
 }
 
+/** 模态挂载集（R17）：任一确认弹窗可见 = 全局键 1-6/q/? 停用（弹窗独占 y/n/enter/escape），防按 3 静默丢弃待确认动作 / 按 q 中途退出 */
+const modalTokens = new Set<object>();
+const modalOpen = ref(false);
+
+/**
+ * 模态登记（ConfirmModal 在 visible 时挂闸）：期间 useKeymap 全局分发暂停。
+ * 按组件实例计数（token 随作用域释放），多弹窗/卸载不残留。
+ */
+export function useModalGate(visible: MaybeRefOrGetter<boolean>): void {
+  const token = {};
+  const sync = (open: boolean): void => {
+    if (open) modalTokens.add(token);
+    else modalTokens.delete(token);
+    modalOpen.value = modalTokens.size > 0;
+  };
+  watch(() => toValue(visible), sync, { immediate: true });
+  onScopeDispose(() => sync(false));
+}
+
 /** 键位路由接线：useInput 订阅 → dispatchKey → 回调；组件不碰输入流本体 */
 export function useKeymap(handlers: KeymapHandlers): void {
   useInput((event) => {
+    // R17：确认弹窗期间全局键一并停用，弹窗结论（y/n）出来前不得切面板/退出/开关帮助
+    if (modalOpen.value) return;
     const action = dispatchKey(event);
     if (action === null) return;
     if (action.kind === 'panel') handlers.onPanel(action.panel);

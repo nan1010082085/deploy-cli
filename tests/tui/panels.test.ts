@@ -458,7 +458,7 @@ describe('tui/ContainersPanel', () => {
     expect(removed).toEqual(['db-1']);
   });
 
-  it('确认流：n/escape 取消不发动作；弹窗期间 j/k 不改选中', async () => {
+  it('确认流：n/escape 取消不发动作；弹窗期间 j 不改选中（取消后重开弹窗核对目标未漂移）', async () => {
     const restarted: string[] = [];
     const removed: string[] = [];
     const props = {
@@ -473,11 +473,14 @@ describe('tui/ContainersPanel', () => {
     expect(a.frame()).not.toContain('确认重启容器');
     expect(restarted).toEqual([]);
 
-    // 弹窗期间按 j 不应改选中：确认对象仍是 web-1
+    // 弹窗期间按 j（单向位移）不得改选中：取消后重开 x 弹窗，目标仍 web-1（漂移则变 db-1）
     const b = await mountWithProps(ContainersPanel, { ...props });
     await b.write('x');
     await b.write('j');
-    await b.write('k');
+    await b.write('n'); // 取消
+    expect(removed).toEqual([]);
+    await b.write('x'); // 重新发起
+    expect(b.frame()).toContain('确认删除容器 web-1？');
     await b.write('y');
     expect(removed).toEqual(['web-1']);
 

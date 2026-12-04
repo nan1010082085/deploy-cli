@@ -9,7 +9,10 @@ vi.mock('../../src/core/config', () => ({
 }));
 vi.mock('../../src/core/docker', () => ({
   createDocker: () => ({
-    listContainers: async () => [],
+    // 一行容器：确认弹窗全局键停用用例需要可选中目标
+    listContainers: async () => [
+      { id: 'c1', name: 'deploy-cli-test-m1', image: 'nginx:alpine', state: 'running', status: 'Up 1 minute', ports: '' },
+    ],
     logs: async () => ({ code: 0, stdout: '', stderr: '' }),
     composeUp: async () => ({ code: 0, stdout: '', stderr: '' }),
     composeDown: async () => ({ code: 0, stdout: '', stderr: '' }),
@@ -132,5 +135,40 @@ describe('tui App 键位交互冒烟（test host bridge）', () => {
 
     await bridge.writeInput('q');
     await app.waitUntilExit(); // exit() 无 error → resolve；带 error 会 reject 令本用例失败
+  });
+
+  it('确认弹窗期间全局键停用（R17）：3 不切面板、q 不退出；取消后恢复', async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    let frame = '';
+    const bridge = createTestHostBridge({ onFrame: (f) => (frame = f.dynamic) });
+    const app = createApp(App);
+    let exited = false;
+    void app.waitUntilExit().then(() => (exited = true));
+    bridge.mount(app, { stdin, stdout, color: false });
+    await app.waitUntilRenderFlush();
+
+    await bridge.writeInput('2'); // Containers
+    await app.waitUntilRenderFlush();
+    expect(frame).toContain('deploy-cli-test-m1'); // 行已加载
+    await bridge.writeInput('x'); // 弹确认删除
+    expect(frame).toContain('确认删除容器 deploy-cli-test-m1？');
+
+    await bridge.writeInput('3'); // 全局键停用：不切 Deploy
+    expect(frame).toContain('确认删除容器 deploy-cli-test-m1？');
+    expect(frame).not.toContain('骨架占位');
+
+    await bridge.writeInput('q'); // 全局键停用：不退出
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(exited).toBe(false);
+
+    await bridge.writeInput('n'); // 取消 → 弹窗关
+    expect(frame).not.toContain('确认删除容器');
+
+    await bridge.writeInput('3'); // 恢复：可切面板
+    expect(frame).toContain('骨架占位');
+
+    await bridge.writeInput('q');
+    await app.waitUntilExit();
   });
 });
