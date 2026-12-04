@@ -1,0 +1,91 @@
+import { loadConfig } from '../../core/config';
+import { listProjects, type RegisteredProject } from '../../core/project';
+import { checkProjectHealth, type ProjectHealth } from '../../core/health';
+import type { Runner } from '../../core/exec';
+import type { DockerApi } from '../../core/docker';
+import type { AppConfig } from '../../types';
+
+export interface StatusCliOptions {
+  log?: (line: string) => void;
+  error?: (line: string) => void;
+  /** 注册表读取（默认 loadConfig） */
+  load?: () => AppConfig;
+  runner?: Runner;
+  docker?: DockerApi;
+}
+
+const USAGE = `用法: deploy-cli status [project]
+
+聚合项目健康状态（容器 / HTTP 探测 / nginx conf）：
+  CONTAINERS  运行中/总数 容器（含已停止）
+  HTTP        healthUrl 探测结果（2xx=状态码，失败=FAIL，未配置=-）
+  NGINX       deploy-cli 站点 conf 在位（✓ 在 / ✗ 不在 / - 未知）
+
+示例:
+  deploy-cli status
+  deploy-cli status my-app`;
+
+/** ProjectHealth → 表格行（CONTAINERS/HTTP/NGINX 三列） */
+function formatRow(health: ProjectHealth): string {
+  const total = health.containers.length;
+  const running = health.containers.filter((c) => c.state === 'running').length;
+  const containers = total === 0 ? '无容器' : `${running}/${total} running`;
+  const http = health.http === undefined ? '-' : health.http.ok ? String(health.http.status) : 'FAIL';
+  const nginx = health.nginxPresent === undefined ? '-' : health.nginxPresent ? '✓' : '✗';
+  return `${health.name}\t${containers}\t${http}\t${nginx}`;
+}
+
+/** 状态聚合命令：status [project]；返回退出码 */
+export async function status(args: string[], options: StatusCliOptions = {}): Promise<number> {
+  const log = options.log ?? ((line: string) => console.log(line));
+  const error = options.error ?? ((line: string) => console.error(line));
+  const load = options.load ?? loadConfig;
+
+  const positional: string[] = [];
+  for (const arg of args) {
+    if (arg === '-h' || arg === '--help') {
+      log(USAGE);
+      return 0;
+    }
+    if (arg.startsWith('-')) {
+      error(`未知参数: ${arg}`);
+      error(USAGE);
+      return 1;
+    }
+    positional.push(arg);
+  }
+  if (positional.length > 1) {
+    error('status 至多接受一个 [project] 参数');
+    error(USAGE);
+    return 1;
+  }
+
+  try {
+    let rows: RegisteredProject[];
+    if (positional.length === 1) {
+      const name = positional[0];
+      const row = listProjects(load()).find((r) => r.name === name);
+      if (!row) {
+        error(`未找到项目: ${name}（先 deploy-cli project add 注册）`);
+        return 1;
+      }
+      rows = [row];
+    } else {
+      rows = listProjects(load());
+    }
+
+    log('NAME\tCONTAINERS\tHTTP\tNGINX');
+    for (const row of rows) {
+      if (!row.config) {
+        error(`项目配置不可用: ${row.name}: ${row.error ?? ''}`);
+        log(`${row.name}\t配置不可用\t-\t-`);
+        continue;
+      }
+      log(formatRow(await checkProjectHealth(row.config, { docker: options.docker, runner: options.runner })));
+    }
+    return 0;
+  } catch (err) {
+    error(err instanceof Error ? err.message : String(err));
+    return 1;
+  }
+}

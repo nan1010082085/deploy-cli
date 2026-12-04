@@ -1,8 +1,10 @@
 import { loadConfig } from '../../core/config';
 import { listProjects } from '../../core/project';
 import { createNginx, type NginxApi, type NginxSiteSpec } from '../../core/nginx';
-import type { DeployYaml } from '../../core/types';
+import { buildSpec } from '../../core/deploy';
 import type { AppConfig } from '../../types';
+
+export { buildSpec };
 
 export interface NginxCliOptions {
   log?: (line: string) => void;
@@ -25,27 +27,6 @@ const USAGE = `用法: deploy-cli nginx <apply|remove|list> [参数]
   deploy-cli nginx apply my-app --no-ssl
   deploy-cli nginx remove my-app
   deploy-cli nginx list`;
-
-/** deploy.yaml → NginxSiteSpec（slug=项目 name）；custom 型缺 certPath/keyPath 来源，暂不支持 */
-export function buildSpec(d: DeployYaml, noSsl: boolean): NginxSiteSpec {
-  if (!d.nginx) {
-    throw new Error(`项目 ${d.name} 未配置 nginx（deploy.yaml 缺 nginx 段）`);
-  }
-  const ssl = noSsl ? 'none' : d.nginx.ssl;
-  if (ssl === 'custom') {
-    throw new Error('ssl:custom 需要 certPath/keyPath，deploy.yaml 暂不支持；请改用 ssl:acme 或 ssl:none');
-  }
-  const spec: NginxSiteSpec = { slug: d.name, serverName: d.nginx.domain, ssl };
-  if (d.type === 'static') {
-    spec.root = d.root;
-  } else {
-    if (!d.nginx.upstream) {
-      throw new Error(`项目 ${d.name} 为 ${d.type} 型，缺少 nginx.upstream（代理目标，如 127.0.0.1:3000）`);
-    }
-    spec.upstream = d.nginx.upstream;
-  }
-  return spec;
-}
 
 /** nginx 站点管理：apply / remove / list；返回退出码 */
 export async function nginx(args: string[], options: NginxCliOptions = {}): Promise<number> {

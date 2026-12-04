@@ -1,0 +1,92 @@
+import { createDocker, type ContainerInfo, type DockerApi } from './docker';
+import { run, type Runner } from './exec';
+import { createNginx } from './nginx';
+import type { DeployYaml } from './types';
+
+export interface HttpProbe {
+  ok: boolean;
+  status?: number;
+  error?: string;
+}
+
+/** 把 fetch 失败原因（含 cause / AggregateError 链）摊平成含关键码的单行摘要 */
+function describeFetchError(error: unknown, timeoutMs: number): string {
+  const name = (error as { name?: string } | null)?.name;
+  if (name === 'TimeoutError' || name === 'AbortError') {
+    return `timeout: 健康探测超时（${timeoutMs}ms）`;
+  }
+  const parts: string[] = [];
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current instanceof Error && !seen.has(current)) {
+    seen.add(current);
+    const code = (current as NodeJS.ErrnoException).code;
+    parts.push(code !== undefined ? `${current.message}（${code}）` : current.message);
+    const aggregate = current as AggregateError;
+    current = current.cause ?? (Array.isArray(aggregate.errors) ? aggregate.errors[0] : undefined);
+  }
+  return parts.join(': ') || String(error);
+}
+
+/** HTTP 健康探测（global fetch，默认 5s 超时）：2xx → ok；非 2xx/连接拒绝/超时 → ok:false 附 status 或 error */
+export async function httpProbe(url: string, timeoutMs = 5000): Promise<HttpProbe> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    if (res.ok) return { ok: true, status: res.status };
+    return { ok: false, status: res.status, error: `HTTP ${res.status}` };
+  } catch (error) {
+    return { ok: false, error: describeFetchError(error, timeoutMs) };
+  }
+}
+
+/**
+ * 容器归属判定（精确名后过滤）：docker `--filter name=` 是子串匹配（`app` 会误伤 `myapp`/`application`），
+ * 这里要求项目名以完整连字符分段连续出现在容器名中（兼容 compose 的 `<前缀>-<服务名>-<序号>` 命名）。
+ * 末段 `-<数字>` 是 compose 副本号而非名字成分，先剥掉再匹配——否则 `...-test-2`（test 的 2 号副本）
+ * 会误配名为 `test-2` 的项目；恰以项目名命名的容器（container_name）走全等判定不受剥离影响。
+ */
+export function containerBelongsToProject(containerName: string, projectName: string): boolean {
+  if (projectName === '') return false;
+  if (containerName === projectName) return true;
+  const segments = containerName.replace(/-\d+$/, '').split('-');
+  const want = projectName.split('-');
+  for (let i = 0; i + want.length <= segments.length; i++) {
+    if (want.every((w, j) => segments[i + j] === w)) return true;
+  }
+  return false;
+}
+
+/** 项目容器集合：docker name 过滤（子串）+ 精确名后过滤，含已停止容器 */
+export async function findProjectContainers(docker: DockerApi, projectName: string): Promise<ContainerInfo[]> {
+  const all = await docker.listContainers({ all: true, name: projectName });
+  return all.filter((c) => containerBelongsToProject(c.name, projectName));
+}
+
+export interface ProjectHealth {
+  name: string;
+  containers: ContainerInfo[];
+  http?: HttpProbe;
+  nginxPresent?: boolean;
+}
+
+/** deploy-cli 管理的站点 conf 是否在位；nginx 目录不可读（未装/无权限）→ undefined（未知） */
+async function probeNginxSite(slug: string, runner: Runner): Promise<boolean | undefined> {
+  try {
+    return (await createNginx(runner).listSites()).includes(slug);
+  } catch {
+    return undefined;
+  }
+}
+
+/** 项目健康聚合：容器状态 + HTTP 探测 + nginx conf 在位 */
+export async function checkProjectHealth(
+  project: DeployYaml,
+  opts: { docker?: DockerApi; runner?: Runner },
+): Promise<ProjectHealth> {
+  const runner = opts.runner ?? run;
+  const docker = opts.docker ?? createDocker(runner);
+  const containers = await findProjectContainers(docker, project.name);
+  const http = project.healthUrl ? await httpProbe(project.healthUrl) : undefined;
+  const nginxPresent = await probeNginxSite(project.name, runner);
+  return { name: project.name, containers, http, nginxPresent };
+}
