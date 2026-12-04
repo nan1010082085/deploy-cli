@@ -23,6 +23,10 @@ const USAGE = `用法: deploy-cli status [project]
   HTTP        healthUrl 探测结果（2xx=状态码，失败=FAIL，未配置=-）
   NGINX       deploy-cli 站点 conf 在位（✓ 在 / ✗ 不在 / - 未知）
 
+退出码（契约）:
+  0  命令成功（表格已输出）——退出码不反映健康，健康与否看表内 FAIL/✗ 行
+  1  命令失败（参数错误 / 项目未注册 / 注册表损坏）；行级失败降级展示，不影响退出码
+
 示例:
   deploy-cli status
   deploy-cli status my-app`;

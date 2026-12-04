@@ -19,7 +19,7 @@ const USAGE = `用法:
   deploy-cli nginx      站点配置：apply / remove / list（--help 看示例）
   deploy-cli deploy     执行部署流水线（--help 看示例）
   deploy-cli status     项目健康状态聚合（--help 看示例）
-  deploy-cli --version  输出版本号`;
+  deploy-cli --version  输出版本号（-V 同义）`;
 
 const PKG_NAME = '@dongnanyang/deploy-cli';
 

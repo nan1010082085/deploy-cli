@@ -117,6 +117,27 @@ function execFailure(cmd: string, args: string[], result: ExecResult, note?: str
 }
 
 /**
+ * 回滚单项守护（R13）：逐项执行，单项失败记 stderr 继续恢复其余项；回滚自身绝不抛错——
+ * 不得让回滚异常掩盖 nginx -t / 写盘段的原始错误。
+ */
+function guardedRestore(items: Array<{ what: string; fn: () => void }>): void {
+  for (const item of items) {
+    try {
+      item.fn();
+    } catch (error) {
+      console.error(`[nginx] 回滚 ${item.what} 失败: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+}
+
+/** reload 失败统一包装（R13 Minor 4）：reject 通道与 code!==0 同 F6 条件化文案；ExecError 保留 result 透传 */
+function wrapReloadFailure(error: unknown, note: string): Error {
+  const reason = error instanceof Error ? error.message : String(error);
+  if (error instanceof ExecError) return new ExecError(`${note}: ${reason}`, error.result);
+  return new Error(`${note}: ${reason}`, { cause: error });
+}
+
+/**
  * 路径探测：sites-available 与 sites-enabled 同时存在 → sites 模式（软链）；否则 conf.d 模式（无软链）。
  * 仅凭 sites-available 存在不足以走 sites 模式：无 sites-enabled 时（nginx.conf 直接 include sites-available/*）
  * 软链无处落地，且 .bak/.new 会被 `include ...*` 通配吸入，破坏回滚与删除的生效性。
@@ -200,24 +221,13 @@ export function createNginx(runner: Runner = run, paths?: { sitesAvailable: stri
     // 仅移除本次新建的软链；既有站点的软链属于原配置，回滚时不得触碰
     const linkCreated = link ? !pathExists(link) : false;
 
-    /** 统一回滚：恢复/清除 conf、软链、.new 临时文件（逐项守护，回滚自身不得再抛） */
+    /** 统一回滚：恢复/清除 conf、软链、.new 临时文件（R13：逐项守护，单项失败记 stderr 继续，回滚不抛） */
     const rollback = (): void => {
-      try {
-        if (existed) renameSync(bak, conf);
-        else if (pathExists(conf)) unlinkSync(conf);
-      } catch {
-        // 尽力恢复
-      }
-      try {
-        if (link && linkCreated && pathExists(link)) unlinkSync(link);
-      } catch {
-        // 尽力恢复
-      }
-      try {
-        if (pathExists(tmp)) unlinkSync(tmp);
-      } catch {
-        // 尽力清理
-      }
+      guardedRestore([
+        { what: '站点 conf', fn: () => { if (existed) renameSync(bak, conf); else if (pathExists(conf)) unlinkSync(conf); } },
+        { what: '软链', fn: () => { if (link && linkCreated && pathExists(link)) unlinkSync(link); } },
+        { what: '临时文件', fn: () => { if (pathExists(tmp)) unlinkSync(tmp); } },
+      ]);
     };
 
     try {
@@ -243,19 +253,19 @@ export function createNginx(runner: Runner = run, paths?: { sitesAvailable: stri
       rollback();
       throw execFailure('nginx', ['-t'], test, `nginx -t 校验失败，已回滚站点配置 ${conf}`);
     }
+    // F6：新建站点没有备份，不得指向不存在的 .bak 文件
+    const reloadNote = existed
+      ? `nginx reload 失败，保留备份 ${bak} 供人工恢复`
+      : `nginx reload 失败（新建站点无备份可回退），conf 已写入 ${conf}，可手工 nginx -s reload 重试或删除该 conf`;
     let reload: ExecResult;
     try {
       reload = await runner('nginx', ['-s', 'reload']);
     } catch (error) {
-      // 与 code!==0 同等处置：reload 失败不回滚，保留 .bak 供人工恢复，原样抛出（run 的 ExecError 已含命令原文）
-      throw error;
+      // reject 通道与 code!==0 同口径（R13 Minor 4）：同 F6 条件化文案；不回滚，保留 .bak 供人工恢复
+      throw wrapReloadFailure(error, reloadNote);
     }
     if (reload.code !== 0) {
-      // F6：新建站点没有备份，不得指向不存在的 .bak 文件
-      const note = existed
-        ? `nginx reload 失败，保留备份 ${bak} 供人工恢复`
-        : `nginx reload 失败（新建站点无备份可回退），conf 已写入 ${conf}，可手工 nginx -s reload 重试或删除该 conf`;
-      throw execFailure('nginx', ['-s', 'reload'], reload, note);
+      throw execFailure('nginx', ['-s', 'reload'], reload, reloadNote);
     }
     if (existed) unlinkSync(bak);
   }
@@ -282,7 +292,8 @@ export function createNginx(runner: Runner = run, paths?: { sitesAvailable: stri
         { certPath: `${ACME_HOME}/${domain}_ecc/fullchain.cer`, keyPath: `${ACME_HOME}/${domain}_ecc/${domain}.key` },
       ];
       for (const candidate of candidates) {
-        const probe = await runner('sh', ['-c', `test -f ${candidate.certPath}`]);
+        // R13 Minor 2：路径加双引号——DOMAIN_RE 允许 *. 泛域名，裸拼会被 sh glob 展开
+        const probe = await runner('sh', ['-c', `test -f "${candidate.certPath}"`]);
         if (probe.code === 0) return { tool: 'acme.sh', ...candidate };
       }
       throw new Error(
@@ -316,12 +327,12 @@ export function createNginx(runner: Runner = run, paths?: { sitesAvailable: stri
         try {
           cert = await requestCert(spec.serverName);
         } catch (error) {
-          // F7：签发失败时 HTTP 块已生效（部分成功），异常必须注明当前上线状态，避免误判整站未上线
+          // F7：签发失败时 HTTP 块已生效（部分成功），异常必须注明当前上线状态，避免误判整站未上线；
+          // R13 Minor 3：ExecError 语义不降级——result（exit 码/完整 stderr）随原对象透传
           const reason = error instanceof Error ? error.message : String(error);
-          throw new Error(
-            `${reason}；注意：HTTP 块已上线（deploy-cli-${spec.slug}.conf 已生效，站点当前仅 HTTP）`,
-            { cause: error },
-          );
+          const message = `${reason}；注意：HTTP 块已上线（deploy-cli-${spec.slug}.conf 已生效，站点当前仅 HTTP）`;
+          if (error instanceof ExecError) throw new ExecError(message, error.result);
+          throw new Error(message, { cause: error });
         }
         await writeSite(spec.slug, renderBlock({ ...spec, certPath: cert.certPath, keyPath: cert.keyPath }, true));
         return;
@@ -338,14 +349,26 @@ export function createNginx(runner: Runner = run, paths?: { sitesAvailable: stri
       const bak = join(sitesAvailable, bakName(slug));
       const link = sitesEnabled ? join(sitesEnabled, confName(slug)) : undefined;
       const hadLink = link ? pathExists(link) : false;
-      // 与 applySite 同等回滚对等（R2）：删除同样可能使全局 nginx -t 失败，须能整体恢复
-      renameSync(conf, bak);
-      if (link && hadLink) unlinkSync(link);
 
+      /**
+       * 与 applySite 同等回滚对等（R2）+ 写盘段同款收口（R13）：逐项守护（单项失败记 stderr 继续恢复其余项），
+       * 回滚自身绝不抛错；软链仅在缺失时重建（unlink 失败的半删场景下软链仍在，不得 EEXIST 二次伤害）。
+       */
       const rollback = (): void => {
-        renameSync(bak, conf);
-        if (link && hadLink) symlinkSync(conf, link);
+        guardedRestore([
+          { what: '站点 conf', fn: () => renameSync(bak, conf) },
+          { what: '软链', fn: () => { if (link && hadLink && !pathExists(link)) symlinkSync(conf, link); } },
+        ]);
       };
+
+      // 写盘段（rename/unlink）纳入同一 try/rollback（R13）：段内任一 fs 失败即整体恢复，不得半删
+      try {
+        renameSync(conf, bak);
+        if (link && hadLink) unlinkSync(link);
+      } catch (error) {
+        rollback();
+        throw error;
+      }
 
       let test: ExecResult;
       try {
@@ -359,15 +382,16 @@ export function createNginx(runner: Runner = run, paths?: { sitesAvailable: stri
         rollback();
         throw execFailure('nginx', ['-t'], test, `nginx -t 校验失败，已回滚删除操作 ${conf}`);
       }
+      const reloadNote = `nginx reload 失败，保留备份 ${bak} 供人工恢复`;
       let reload: ExecResult;
       try {
         reload = await runner('nginx', ['-s', 'reload']);
       } catch (error) {
-        // 与 code!==0 同等处置：保留 .bak 供人工恢复，原样抛出
-        throw error;
+        // reject 通道与 code!==0 同口径（R13 Minor 4）：同条件化文案；不回滚，保留 .bak 供人工恢复
+        throw wrapReloadFailure(error, reloadNote);
       }
       if (reload.code !== 0) {
-        throw execFailure('nginx', ['-s', 'reload'], reload, `nginx reload 失败，保留备份 ${bak} 供人工恢复`);
+        throw execFailure('nginx', ['-s', 'reload'], reload, reloadNote);
       }
       unlinkSync(bak);
     },

@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'fs';
+import { describe, it, expect, vi } from 'vitest';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 import { createNginx, renderServerBlock, resolveNginxPaths } from '../../src/core/nginx';
@@ -197,7 +197,7 @@ describe('core/nginx applySite', () => {
       ['nginx', ['-s', 'reload']],
       ['sh', ['-c', 'test -x /root/.acme.sh/acme.sh']],
       ['/root/.acme.sh/acme.sh', ['--issue', '--nginx', '-d', 'deploy-cli-test.pyflow.icu']],
-      ['sh', ['-c', 'test -f /root/.acme.sh/deploy-cli-test.pyflow.icu/fullchain.cer']],
+      ['sh', ['-c', 'test -f "/root/.acme.sh/deploy-cli-test.pyflow.icu/fullchain.cer"']],
       ['nginx', ['-t']],
       ['nginx', ['-s', 'reload']],
     ]);
@@ -647,5 +647,139 @@ describe("core/nginx ssl:'acme' 签发失败状态注明（F7）", () => {
     const conf = readConf(sitesAvailable, 'deploy-cli-x.conf');
     expect(conf).toContain('listen 80');
     expect(conf).not.toContain('listen 443');
+  });
+
+  it('签发失败保留 ExecError 语义（R13 Minor 3）：result（exit 码/stderr）随原对象透传', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    const { runner } = fakeRunner((cmd) => {
+      if (cmd === 'nginx') return { code: 0, stdout: '', stderr: '' };
+      if (cmd === '/root/.acme.sh/acme.sh') return { code: 1, stdout: '', stderr: 'acme.sh: issue failed detail\n' };
+      return { code: 0, stdout: '', stderr: '' }; // test -x 探测在场
+    });
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled });
+
+    let caught: unknown;
+    try {
+      await nginx.applySite({ slug: 'x', serverName: 'deploy-cli-test.pyflow.icu', root: '/var/www/x', ssl: 'acme' });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ExecError);
+    const execErr = caught as ExecError;
+    expect(execErr.message).toContain('HTTP 块已上线');
+    expect(execErr.message).toContain('issue failed detail');
+    expect(execErr.result.code).toBe(1);
+    expect(execErr.result.stderr).toContain('issue failed detail');
+  });
+});
+
+describe('core/nginx removeSite 写盘段回滚（R13 Important）', () => {
+  it('unlink(软链) 失败不得半删：conf 整体恢复、抛原始错误、未跑 nginx', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    writeFileSync(join(sitesAvailable, 'deploy-cli-x.conf'), 'SITE', 'utf-8');
+    // 软链位置放非空目录：pathExists 为真（hadLink）但 unlinkSync 必抛（对目录 unlink）
+    const linkPath = join(sitesEnabled, 'deploy-cli-x.conf');
+    mkdirSync(linkPath);
+    writeFileSync(join(linkPath, 'inner'), '', 'utf-8');
+    const { runner, calls } = fakeRunner();
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled });
+
+    await expect(nginx.removeSite('x')).rejects.toThrow(/EISDIR|EPERM|directory|illegal operation/i);
+
+    // 不得半删：conf 原位原内容、无 .bak 残留、runner 零调用
+    expect(readConf(sitesAvailable, 'deploy-cli-x.conf')).toBe('SITE');
+    expect(readdirSync(sitesAvailable).sort()).toEqual(['deploy-cli-x.conf']);
+    expect(calls).toEqual([]);
+  });
+
+  it('回滚单项失败记 stderr 继续恢复其余项，抛原始错误不被回滚异常掩盖（R13）', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    writeFileSync(join(sitesAvailable, 'deploy-cli-x.conf'), 'SITE', 'utf-8');
+    // sites-available 只读：renameSync(conf,bak) 即抛 EACCES，回滚第一步（无 bak 可恢复）也必失败
+    chmodSync(sitesAvailable, 0o555);
+    const { runner } = fakeRunner();
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled });
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let caught: unknown;
+    let errLines: string[] = [];
+    try {
+      await nginx.removeSite('x');
+    } catch (error) {
+      caught = error;
+    } finally {
+      errLines = errSpy.mock.calls.map((call) => String(call[0]));
+      errSpy.mockRestore();
+    }
+
+    // 抛出的是原始 EACCES，不是回滚步骤的 ENOENT
+    expect((caught as Error).message).toMatch(/EACCES|permission denied/i);
+    expect((caught as Error).message).not.toMatch(/ENOENT/);
+    // 回滚失败记 stderr（continue 恢复其余项）
+    expect(errLines.length).toBeGreaterThan(0);
+    expect(errLines[0]).toContain('回滚');
+    // conf 未被挪走
+    expect(readConf(sitesAvailable, 'deploy-cli-x.conf')).toBe('SITE');
+  });
+});
+
+describe('core/nginx reload 失败 reject 通道口径（R13 Minor 4）', () => {
+  it('新建站点 reload Runner-reject：同 F6 条件化文案（不提 .bak），原始信息保留', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    const boom = new ExecError('timeout: nginx -s reload', { code: 124, stdout: '', stderr: 'timeout: nginx -s reload\n' });
+    const { runner } = fakeRunner((cmd, args) => {
+      if (args[0] === '-t') return { code: 0, stdout: '', stderr: '' };
+      throw boom;
+    });
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled });
+
+    let message = '';
+    let caught: unknown;
+    try {
+      await nginx.applySite(STATIC_SPEC);
+    } catch (error) {
+      caught = error;
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toContain('reload');
+    expect(message).toContain('deploy-cli-x.conf');
+    expect(message).not.toContain('.bak');
+    expect(message).toContain('timeout: nginx -s reload');
+    // ExecError 语义保留（result 透传）
+    expect(caught).toBeInstanceOf(ExecError);
+    expect((caught as ExecError).result.code).toBe(124);
+  });
+
+  it('既有站点 reload Runner-reject：提示保留 .bak 供人工恢复（Minor 4）', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    writeFileSync(join(sitesAvailable, 'deploy-cli-x.conf'), 'OLD CONTENT', 'utf-8');
+    const boom = new ExecError('spawn 失败: nginx -s reload', { code: 127, stdout: '', stderr: 'spawn 失败\n' });
+    const { runner } = fakeRunner((cmd, args) => {
+      if (args[0] === '-t') return { code: 0, stdout: '', stderr: '' };
+      throw boom;
+    });
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled });
+
+    let message = '';
+    try {
+      await nginx.applySite(STATIC_SPEC);
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toContain('.bak');
+    expect(message).toContain('保留备份');
+    expect(message).toContain('spawn 失败: nginx -s reload');
+  });
+});
+
+describe('core/nginx requestCert 证书探测引号（R13 Minor 2）', () => {
+  it('*. 泛域名探测路径加双引号，不被 sh glob 展开', async () => {
+    const { runner, calls } = fakeRunner();
+    const nginx = createNginx(runner, { sitesAvailable: '/nonexistent' });
+
+    const cert = await nginx.requestCert('*.deploy-cli-test.pyflow.icu');
+
+    expect(cert.certPath).toBe('/root/.acme.sh/*.deploy-cli-test.pyflow.icu/fullchain.cer');
+    const probe = calls.find((c) => c.cmd === 'sh' && c.args[1]?.startsWith('test -f'));
+    expect(probe?.args[1]).toBe('test -f "/root/.acme.sh/*.deploy-cli-test.pyflow.icu/fullchain.cer"');
   });
 });

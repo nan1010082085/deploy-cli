@@ -253,5 +253,7 @@ describe('cli/project 用法与注册', () => {
       spy.mockRestore();
     }
     expect(output).toContain('--version');
+    // R13 Minor 5：-V 别名必须入 USAGE
+    expect(output).toContain('-V');
   });
 });

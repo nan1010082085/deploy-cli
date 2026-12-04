@@ -229,4 +229,20 @@ healthUrl: ${server.url}
     expect(code).toBe(1);
     expect(err.join('\n')).toContain('未找到项目');
   });
+
+  it('USAGE 写明退出码契约（R13 Minor 6）：退出码=命令成功，不反映健康；行级失败降级不影响退出码', async () => {
+    const { out, log, error } = capture();
+
+    const code = await status(['-h'], {
+      log,
+      error,
+      load: () => ({ servers: [], tunnels: [], projects: [] }),
+    });
+
+    expect(code).toBe(0);
+    const text = out.join('\n');
+    expect(text).toContain('退出码');
+    expect(text).toContain('不反映健康');
+    expect(text).toContain('降级');
+  });
 });
