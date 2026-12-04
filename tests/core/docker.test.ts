@@ -213,3 +213,39 @@ describe('core/docker', () => {
     expect(calls[4].opts?.timeoutMs).toBeUndefined();
   });
 });
+
+describe('core/docker 容器 labels 解析（M2-T3 归属 label 化）', () => {
+  it('listContainers 解析 Labels 串（docker ps 逗号分隔 k=v）→ labels 表；缺失 → undefined', async () => {
+    const stdout = [
+      '{"Id":"a1","Names":"n1","Image":"img","State":"running","Status":"Up 1 minute","Ports":"","Labels":"deploy-cli.project=my-app,com.docker.compose.service=web,com.docker.compose.project=my-app"}',
+      '{"Id":"a2","Names":"n2","Image":"img","State":"running","Status":"Up 1 minute","Ports":"","Labels":""}',
+      '{"Id":"a3","Names":"n3","Image":"img","State":"running","Status":"Up 1 minute","Ports":""}',
+    ].join('\n');
+    const { runner } = fakeRunner(() => ({ code: 0, stdout: stdout + '\n', stderr: '' }));
+    const docker = createDocker(runner);
+
+    const containers = await docker.listContainers();
+
+    expect(containers[0]?.labels).toEqual({
+      'deploy-cli.project': 'my-app',
+      'com.docker.compose.service': 'web',
+      'com.docker.compose.project': 'my-app',
+    });
+    expect(containers[1]?.labels).toBeUndefined();
+    expect(containers[2]?.labels).toBeUndefined();
+  });
+
+  it('Labels 值含 = 时按首个 = 切键值；个别 docker 版本输出对象形态也可解析', async () => {
+    const stdout = [
+      '{"Id":"a1","Names":"n1","Image":"img","State":"running","Status":"Up","Ports":"","Labels":"deploy-cli.project=a=b"}',
+      '{"Id":"a2","Names":"n2","Image":"img","State":"running","Status":"Up","Ports":"","Labels":{"deploy-cli.project":"obj"}}',
+    ].join('\n');
+    const { runner } = fakeRunner(() => ({ code: 0, stdout: stdout + '\n', stderr: '' }));
+    const docker = createDocker(runner);
+
+    const containers = await docker.listContainers();
+
+    expect(containers[0]?.labels).toEqual({ 'deploy-cli.project': 'a=b' });
+    expect(containers[1]?.labels).toEqual({ 'deploy-cli.project': 'obj' });
+  });
+});

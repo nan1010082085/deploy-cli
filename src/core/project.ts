@@ -1,8 +1,10 @@
-import { readFileSync, writeFileSync } from 'fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs';
+import { homedir } from 'os';
 import { resolve } from 'path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { isValidSlug } from './nginx';
-import type { DeployYaml, ProjectType } from './types';
+import { loadConfig, saveConfig } from './config';
+import { PROJECT_LABEL, type DeployYaml, type ProjectType } from './types';
 import type { AppConfig, ProjectConfig } from '../types';
 
 const VALID_TYPES: readonly string[] = ['compose', 'image', 'static'];
@@ -72,6 +74,12 @@ function validate(raw: Record<string, unknown>): DeployYaml {
   }
   if (type === 'static' && (typeof raw.root !== 'string' || raw.root.trim() === '')) {
     throw new ProjectConfigError('static 型缺少必填字段: root', 'root');
+  }
+  // R14/F10：services 是状态面板/部署的容器过滤输入，形状不可靠会静默错滤（字符串会退化成子串匹配）——存在即校验
+  if (raw.services !== undefined && raw.services !== null) {
+    if (!Array.isArray(raw.services) || raw.services.some((s) => typeof s !== 'string' || s.trim() === '')) {
+      throw new ProjectConfigError('services 应为字符串数组（参与部署/状态面板的服务名，如 [web]）', 'services');
+    }
   }
   if (raw.nginx !== undefined && raw.nginx !== null) {
     const nginx = raw.nginx;
@@ -153,18 +161,23 @@ export function listProjects(cfg: AppConfig): RegisteredProject[] {
   });
 }
 
+/** 注册冲突预检（addProject/createManagedProject 共用）：同名或同路径均拒，文案口径与 addProject 一致 */
+function assertRegistrable(cfg: AppConfig, name: string, normalizedPath: string): void {
+  const byName = cfg.projects.find((p) => p.name === name);
+  if (byName) {
+    throw new Error(`项目已注册: ${name}（${byName.path}），请先 remove 再 add`);
+  }
+  const byPath = cfg.projects.find((p) => resolve(p.path) === normalizedPath);
+  if (byPath) {
+    throw new Error(`路径已注册为项目 ${byPath.name}: ${normalizedPath}`);
+  }
+}
+
 /** 读 <dir>/deploy.yaml 取 name 注册进 cfg.projects（不落盘，由调用方 saveConfig）；dir 在核心层 resolve 归一（M2-T2 #9） */
 export function addProject(cfg: AppConfig, dir: string): AppConfig {
   const normalized = resolve(dir);
   const config = loadProject(normalized);
-  const byName = cfg.projects.find((p) => p.name === config.name);
-  if (byName) {
-    throw new Error(`项目已注册: ${config.name}（${byName.path}），请先 remove 再 add`);
-  }
-  const byPath = cfg.projects.find((p) => resolve(p.path) === normalized);
-  if (byPath) {
-    throw new Error(`路径已注册为项目 ${byPath.name}: ${normalized}`);
-  }
+  assertRegistrable(cfg, config.name, normalized);
   const entry: ProjectConfig = { name: config.name, path: normalized, deployDir: 'deploy' };
   return { ...cfg, projects: [...cfg.projects, entry] };
 }
@@ -201,8 +214,81 @@ export function generateCompose(d: DeployYaml): string {
     throw new ProjectConfigError('image 型缺少必填字段: image', 'image');
   }
   const service: Record<string, unknown> = { image: d.image };
+  // 服务级归属 label（M2-T3）：容器归属判定优先匹配，根治同名段碰撞
+  service.labels = { [PROJECT_LABEL]: d.name };
   if (d.ports && d.ports.length > 0) service.ports = d.ports;
   if (d.volumes && d.volumes.length > 0) service.volumes = d.volumes;
   if (d.env && Object.keys(d.env).length > 0) service.environment = d.env;
   return `${COMPOSE_MARKER}\n${stringifyYaml({ services: { [d.name]: service } })}`;
+}
+
+/** 托管项目名形状（与 nginx SLUG_RE 同一正则：小写字母数字与连字符、字母数字开头） */
+const MANAGED_NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
+
+/** 托管根目录 ~/.deploy-cli/projects（spec 反目标「绑架项目文件」：image/static 无源码项目的唯一可写落点） */
+export function managedRoot(): string {
+  return resolve(homedir(), '.deploy-cli', 'projects');
+}
+
+/** 托管项目目录 <managedRoot>/<name>；name 先过形状校验（防路径穿越/大写/空白非法名） */
+export function managedDir(name: string): string {
+  if (!MANAGED_NAME_RE.test(name)) {
+    throw new ProjectConfigError(
+      `name 非法: ${JSON.stringify(name)}，仅允许小写字母、数字与连字符且以字母数字开头（托管目录名）`,
+      'name',
+    );
+  }
+  return resolve(managedRoot(), name);
+}
+
+/**
+ * 一键建托管项目（M2-T3，Task 6 创建向导的 API）：校验 → 托管目录落 deploy.yaml（image 型加生成 compose，含 COMPOSE_MARKER+归属 label）→ 自动注册进 config.json。
+ * 护栏：非法输入/注册冲突零落盘；既有 deploy.yaml 与无 marker 头 compose 一律拒绝覆盖（防绑架项目文件）；文件绝不写 cwd。
+ */
+export function createManagedProject(input: {
+  name: string;
+  type: ProjectType;
+  image?: string;
+  ports?: string[];
+  volumes?: string[];
+  env?: Record<string, string>;
+  root?: string;
+  nginx?: { domain: string; upstream?: string; ssl: 'none' | 'acme' };
+  services?: string[];
+}): { dir: string; config: DeployYaml } {
+  const dir = managedDir(input.name);
+  const raw: Record<string, unknown> = { name: input.name, type: input.type };
+  if (input.services !== undefined) raw.services = input.services;
+  if (input.type === 'image') {
+    raw.image = input.image;
+    raw.ports = input.ports;
+    raw.volumes = input.volumes;
+    raw.env = input.env;
+  }
+  if (input.type === 'static') raw.root = input.root;
+  if (input.nginx !== undefined) raw.nginx = input.nginx;
+  // 先校验后落盘：image/static 必填、nginx/services 形状在此步拒，非法输入不得留半成品目录
+  const config = validate(raw);
+
+  const yamlPath = resolve(dir, 'deploy.yaml');
+  const composePath = resolve(dir, DEFAULT_COMPOSE_FILE);
+  const composeText = config.type === 'image' ? generateCompose(config) : undefined;
+  if (existsSync(yamlPath)) {
+    throw new ProjectConfigError(`托管目录已有 deploy.yaml，拒绝覆盖: ${yamlPath}`, 'name');
+  }
+  if (composeText !== undefined && existsSync(composePath) && !hasComposeMarker(readFileSync(composePath, 'utf-8'))) {
+    throw new ProjectConfigError(
+      `托管目录已有非 deploy-cli 生成的 ${DEFAULT_COMPOSE_FILE}（缺 marker 头 "${COMPOSE_MARKER}"），拒绝覆盖: ${composePath}`,
+    );
+  }
+  // 注册冲突预检先于写盘：同名/同路径项目已注册时不留半成品
+  assertRegistrable(loadConfig(), config.name, dir);
+
+  mkdirSync(dir, { recursive: true });
+  saveProject(dir, config);
+  if (composeText !== undefined) writeFileSync(composePath, composeText, 'utf-8');
+  // 自动注册（创建向导建好即可 project list/deploy）；addProject 复检同名/同路径
+  saveConfig(addProject(loadConfig(), dir));
+
+  return { dir, config };
 }

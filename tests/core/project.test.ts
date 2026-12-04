@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { mkdtempSync, writeFileSync } from 'fs';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, writeFileSync, readFileSync, readdirSync, existsSync, mkdirSync } from 'fs';
 import { tmpdir } from 'os';
 import { resolve } from 'path';
 import { parse as parseYaml } from 'yaml';
@@ -466,5 +466,176 @@ describe('core/project saveProject', () => {
     expect(d.name).toBe('x');
     expect(d.type).toBe('compose');
     expect(d.composeFile).toBe('docker-compose.yml');
+  });
+});
+
+describe('core/project services 字段形状校验（R14/F10 补实现）', () => {
+  it('services 非字符串数组（字符串/空串成员/数字成员/对象）均拒，field==="services"；空数组与 null 放行', () => {
+    for (const bad of ['services: web\n', 'services: [web, ""]\n', 'services: [1, 2]\n', 'services: {a: b}\n']) {
+      const dir = tmpProject(`name: deploy-cli-test\ntype: compose\n${bad}`);
+      expectProjectError(() => loadProject(dir), 'services');
+    }
+    for (const okYaml of ['services: []\n', 'services: [web, worker]\n', 'services: null\n']) {
+      const dir = tmpProject(`name: deploy-cli-test\ntype: compose\n${okYaml}`);
+      expect(loadProject(dir).name).toBe('deploy-cli-test');
+    }
+  });
+});
+
+describe('core/project generateCompose 归属 label（M2-T3）', () => {
+  it('服务级 labels 渲染 deploy-cli.project: <name>（compose 服务级，不落顶层）', () => {
+    const d: DeployYaml = { name: 'deploy-cli-test-api', type: 'image', image: 'nginx:alpine', env: { FOO: 'bar' } };
+    const out = generateCompose(d);
+    const parsed = parseYaml(out) as { services: Record<string, Record<string, unknown>> };
+    expect(parsed.services['deploy-cli-test-api']!['labels']).toEqual({ 'deploy-cli.project': 'deploy-cli-test-api' });
+    expect(out).toContain('deploy-cli.project: deploy-cli-test-api');
+  });
+});
+
+describe('core/project 托管目录与 createManagedProject（M2-T3）', () => {
+  let home: string;
+  let workCwd: string;
+  let originalCwd: string;
+
+  beforeEach(() => {
+    home = mkdtempSync(resolve(tmpdir(), 'deploy-cli-test-home-'));
+    workCwd = mkdtempSync(resolve(tmpdir(), 'deploy-cli-test-cwd-'));
+    originalCwd = process.cwd();
+    process.chdir(workCwd);
+    vi.stubEnv('HOME', home);
+  });
+
+  afterEach(() => {
+    process.chdir(originalCwd);
+    vi.unstubAllEnvs();
+  });
+
+  /** 每次重新导入，使 config.ts 的 CONFIG_PATH 按 stub 后的 HOME 重新计算（与 core/config 同法） */
+  async function importProject() {
+    vi.resetModules();
+    return await import('../../src/core/project');
+  }
+
+  it('managedRoot/managedDir 落 HOME 托管命名空间；非法 name 拒绝（field="name"）', async () => {
+    const p = await importProject();
+    const root = resolve(home, '.deploy-cli', 'projects');
+    expect(p.managedRoot()).toBe(root);
+    expect(p.managedDir('deploy-cli-test-app')).toBe(resolve(root, 'deploy-cli-test-app'));
+    for (const name of ['', 'MyApp', '-x', 'a/b', 'a.b', 'a b', 'a_b', '..']) {
+      let caught: unknown;
+      try {
+        p.managedDir(name);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught, `name=${JSON.stringify(name)} 应被拒绝`).toBeInstanceOf(p.ProjectConfigError);
+      expect((caught as InstanceType<typeof p.ProjectConfigError>).field).toBe('name');
+    }
+  });
+
+  it('createManagedProject image 型：deploy.yaml+compose 全落 managedDir、绝不落 cwd；compose 带 marker+归属 label；自动注册', async () => {
+    const p = await importProject();
+    const { dir, config } = p.createManagedProject({
+      name: 'deploy-cli-test-api',
+      type: 'image',
+      image: 'nginx:alpine',
+      ports: ['127.0.0.1:18080:80'],
+      volumes: ['./data:/data'],
+      env: { FOO: 'bar' },
+      services: ['deploy-cli-test-api'],
+      nginx: { domain: 'deploy-cli-test.example.com', ssl: 'none' },
+    });
+    const managed = resolve(home, '.deploy-cli', 'projects', 'deploy-cli-test-api');
+    expect(dir).toBe(managed);
+    // 文件全部落托管目录
+    expect(readdirSync(managed).sort()).toEqual(['deploy.yaml', 'docker-compose.yml']);
+    // 绝不落 cwd（无源码项目不得绑架用户目录）
+    expect(readdirSync(workCwd)).toEqual([]);
+    // compose 内容：marker 头 + 服务级归属 label + image 字段
+    const compose = readFileSync(resolve(managed, 'docker-compose.yml'), 'utf-8');
+    expect(p.hasComposeMarker(compose)).toBe(true);
+    const parsed = parseYaml(compose) as { services: Record<string, Record<string, unknown>> };
+    const service = parsed.services['deploy-cli-test-api']!;
+    expect(service['labels']).toEqual({ 'deploy-cli.project': 'deploy-cli-test-api' });
+    expect(service['image']).toBe('nginx:alpine');
+    expect(service['ports']).toEqual(['127.0.0.1:18080:80']);
+    expect(service['environment']).toEqual({ FOO: 'bar' });
+    // 返回 config 与磁盘一致
+    expect(config.type).toBe('image');
+    expect(config.nginx).toEqual({ domain: 'deploy-cli-test.example.com', ssl: 'none' });
+    expect(p.loadProject(managed)).toEqual(config);
+    // 自动注册进 config.json
+    const cfg = JSON.parse(readFileSync(resolve(home, '.deploy-cli', 'config.json'), 'utf-8'));
+    expect(cfg.projects).toEqual([{ name: 'deploy-cli-test-api', path: managed, deployDir: 'deploy' }]);
+  });
+
+  it('createManagedProject compose 型：只落 deploy.yaml（compose 归源码只读），services 透传，自动注册', async () => {
+    const p = await importProject();
+    const { dir, config } = p.createManagedProject({
+      name: 'deploy-cli-test-web',
+      type: 'compose',
+      services: ['web', 'worker'],
+    });
+    expect(readdirSync(dir)).toEqual(['deploy.yaml']);
+    expect(config.composeFile).toBe('docker-compose.yml');
+    expect(config.services).toEqual(['web', 'worker']);
+    expect(p.loadProject(dir).services).toEqual(['web', 'worker']);
+    const cfg = JSON.parse(readFileSync(resolve(home, '.deploy-cli', 'config.json'), 'utf-8'));
+    expect(cfg.projects).toEqual([{ name: 'deploy-cli-test-web', path: dir, deployDir: 'deploy' }]);
+  });
+
+  it('createManagedProject static 型：deploy.yaml 含 root，无 compose 文件，自动注册', async () => {
+    const p = await importProject();
+    const { dir, config } = p.createManagedProject({
+      name: 'deploy-cli-test-site',
+      type: 'static',
+      root: '/var/www/deploy-cli-test-site',
+    });
+    expect(readdirSync(dir)).toEqual(['deploy.yaml']);
+    expect(config.root).toBe('/var/www/deploy-cli-test-site');
+    expect(p.loadProject(dir).root).toBe('/var/www/deploy-cli-test-site');
+  });
+
+  it('非法 name/必填缺失拒绝且零落盘；既有 deploy.yaml 或无 marker compose 拒绝覆盖', async () => {
+    const p = await importProject();
+    // 非法 name：managedDir 先拒
+    expect(() => p.createManagedProject({ name: 'MyApp', type: 'static', root: '/var/www' })).toThrowError(/name/);
+    // image 缺 image：validate 先拒
+    expect(() => p.createManagedProject({ name: 'deploy-cli-test-noimg', type: 'image' })).toThrowError(/image/);
+    // 零落盘：托管根都未创建
+    expect(existsSync(resolve(home, '.deploy-cli', 'projects'))).toBe(false);
+
+    // 既有 deploy.yaml 拒绝覆盖（防绑架项目文件）
+    const dir = p.managedDir('deploy-cli-test-dupe');
+    mkdirSync(dir, { recursive: true });
+    const kept = 'name: deploy-cli-test-dupe\n';
+    writeFileSync(resolve(dir, 'deploy.yaml'), kept, 'utf-8');
+    expect(() => p.createManagedProject({ name: 'deploy-cli-test-dupe', type: 'static', root: '/var/www' })).toThrowError(
+      /拒绝覆盖/,
+    );
+    expect(readFileSync(resolve(dir, 'deploy.yaml'), 'utf-8')).toBe(kept);
+
+    // image 型既有 compose 无 marker 头拒绝覆盖（与 deploy 同口径）
+    const dir2 = p.managedDir('deploy-cli-test-dupe2');
+    mkdirSync(dir2, { recursive: true });
+    const handmade = 'services:\n  handmade:\n    image: alpine\n';
+    writeFileSync(resolve(dir2, 'docker-compose.yml'), handmade, 'utf-8');
+    expect(() => p.createManagedProject({ name: 'deploy-cli-test-dupe2', type: 'image', image: 'nginx:alpine' })).toThrowError(
+      /拒绝覆盖/,
+    );
+    expect(readFileSync(resolve(dir2, 'docker-compose.yml'), 'utf-8')).toBe(handmade);
+  });
+});
+
+describe('src/api 编程接口（M2-T3 向导/脚本入口）', () => {
+  it('再导出创建向导 API 面：managedRoot/managedDir/createManagedProject 可经包入口调用', async () => {
+    const api = await import('../../src/api');
+    expect(typeof api.managedRoot).toBe('function');
+    expect(typeof api.managedDir).toBe('function');
+    expect(typeof api.createManagedProject).toBe('function');
+    expect(typeof api.loadProject).toBe('function');
+    expect(typeof api.generateCompose).toBe('function');
+    expect(typeof api.addProject).toBe('function');
+    expect(api.PROJECT_LABEL).toBe('deploy-cli.project');
   });
 });

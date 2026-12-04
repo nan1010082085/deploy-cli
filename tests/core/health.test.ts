@@ -15,7 +15,7 @@ function ok(): ExecResult {
   return { code: 0, stdout: '', stderr: '' };
 }
 
-function runningContainer(name: string, state = 'running'): ContainerInfo {
+function runningContainer(name: string, state = 'running', labels?: Record<string, string>): ContainerInfo {
   return {
     id: 'abc123',
     name,
@@ -23,6 +23,7 @@ function runningContainer(name: string, state = 'running'): ContainerInfo {
     state,
     status: state === 'running' ? 'Up 2 minutes' : 'Exited (0) 5 minutes ago',
     ports: '127.0.0.1:18080->80/tcp',
+    ...(labels ? { labels } : {}),
   };
 }
 
@@ -281,5 +282,82 @@ describe('core/health findProjectContainers all 语义（M2-T2 #14）', () => {
     const containers = await findProjectContainers(docker, 'my-app', { all: false });
 
     expect(containers.map((c) => c.name)).toEqual(['my-app-1']);
+  });
+});
+
+describe('core/health 容器归属 label 化（M2-T3）', () => {
+  it('label 优先：deploy-cli.project label 即归属真相，名称段匹配不得翻盘', () => {
+    const labels = { 'deploy-cli.project': 'app' };
+    expect(containerBelongsToProject('whatever-1', 'app', labels)).toBe(true);
+    expect(containerBelongsToProject('app', 'app', labels)).toBe(true);
+    expect(containerBelongsToProject('other-app-1', 'app', labels)).toBe(true);
+  });
+
+  it('label 优先：label 指名他属 → 不归属（同名段碰撞根治：happy-app-1 vs app）', () => {
+    // happy-app 的容器 happy-app-1：无 label 时段匹配会撞上项目 app；label 判归属后不再误配
+    const labels = { 'deploy-cli.project': 'happy-app' };
+    expect(containerBelongsToProject('happy-app-1', 'happy-app', labels)).toBe(true);
+    expect(containerBelongsToProject('happy-app-1', 'app', labels)).toBe(false);
+  });
+
+  it('无归属 label 回退精确名后过滤（历史兼容：compose <前缀>-<服务名>-<序号> 段匹配照旧）', () => {
+    expect(containerBelongsToProject('my-app-web-1', 'my-app', undefined)).toBe(true);
+    expect(containerBelongsToProject('my-app-web-1', 'my-app', {})).toBe(true);
+    // 其他 label（如 compose 自动标注）视同无归属 label，照常回退名称匹配
+    expect(containerBelongsToProject('my-app-web-1', 'my-app', { 'com.docker.compose.service': 'web' })).toBe(true);
+    expect(containerBelongsToProject('my-application-1', 'my-app', undefined)).toBe(false);
+  });
+
+  it('findProjectContainers 归属过滤改走 label 优先（labels 透传）', async () => {
+    const docker = fakeDocker([
+      runningContainer('happy-app-1', 'running', { 'deploy-cli.project': 'happy-app' }),
+      runningContainer('app-x-1', 'running', { 'deploy-cli.project': 'happy-app' }),
+    ]);
+    const hit = await findProjectContainers(docker, 'happy-app');
+    expect(hit.map((c) => c.name)).toEqual(['happy-app-1', 'app-x-1']);
+    const miss = await findProjectContainers(docker, 'app');
+    expect(miss.map((c) => c.name)).toEqual([]);
+  });
+});
+
+describe('core/health services 过滤（R14/F10：com.docker.compose.service 口径）', () => {
+  const three = () =>
+    fakeDocker([
+      runningContainer('my-app-web-1', 'running', {
+        'deploy-cli.project': 'my-app',
+        'com.docker.compose.service': 'web',
+      }),
+      runningContainer('my-app-db-1', 'running', {
+        'deploy-cli.project': 'my-app',
+        'com.docker.compose.service': 'db',
+      }),
+      runningContainer('my-app-lone-1', 'running', { 'deploy-cli.project': 'my-app' }),
+    ]);
+
+  it('findProjectContainers 按 services 过滤；缺省/空=全部，非空只留命中服务', async () => {
+    const docker = three();
+    const all = await findProjectContainers(docker, 'my-app');
+    expect(all.map((c) => c.name)).toEqual(['my-app-web-1', 'my-app-db-1', 'my-app-lone-1']);
+    const empty = await findProjectContainers(docker, 'my-app', { services: [] });
+    expect(empty.map((c) => c.name)).toEqual(['my-app-web-1', 'my-app-db-1', 'my-app-lone-1']);
+    const web = await findProjectContainers(docker, 'my-app', { services: ['web'] });
+    expect(web.map((c) => c.name)).toEqual(['my-app-web-1']);
+    const multi = await findProjectContainers(docker, 'my-app', { services: ['web', 'db'] });
+    expect(multi.map((c) => c.name)).toEqual(['my-app-web-1', 'my-app-db-1']);
+  });
+
+  it('checkProjectHealth 透传 project.services 到容器过滤（状态面板只看声明服务）', async () => {
+    const project: DeployYaml = {
+      name: 'my-app',
+      type: 'compose',
+      composeFile: 'docker-compose.yml',
+      services: ['web'],
+    };
+    const health = await checkProjectHealth(project, {
+      docker: three(),
+      runner: passThroughRunner,
+      nginx: { listSites: async () => [] },
+    });
+    expect(health.containers.map((c) => c.name)).toEqual(['my-app-web-1']);
   });
 });

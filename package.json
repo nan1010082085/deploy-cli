@@ -3,6 +3,10 @@
   "version": "0.8.1",
   "description": "Local CLI TUI for SSH tunnels & deploy scripts",
   "type": "module",
+  "main": "./dist/api.js",
+  "exports": {
+    ".": "./dist/api.js"
+  },
   "bin": {
     "deploy-cli": "./bin/deploy-cli.js"
   },

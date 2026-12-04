@@ -14,6 +14,8 @@ export interface ContainerInfo {
   state: string;
   status: string;
   ports: string;
+  /** 容器 labels（M2-T3 归属 label 化）；docker ps 无 Labels 或为空时缺省（归属回退名称匹配） */
+  labels?: Record<string, string>;
 }
 
 /** 逐行回调：stream 为输出流标签（M2-T2 #3：stderr 行可路由 error sink），旧 (l) => void 实现不受影响 */
@@ -44,6 +46,21 @@ function adaptOnLine(onLine?: DockerOnLine): ((line: string, stream: 'stdout' | 
   return onLine ? (line, stream) => onLine(line, stream) : undefined;
 }
 
+/** docker ps 的 Labels 字段 → 标签表（M2-T3）：模板渲染为逗号分隔 "k=v" 串，个别版本输出对象；空/缺失 → undefined */
+function parseLabels(raw: unknown): Record<string, string> | undefined {
+  const out: Record<string, string> = {};
+  if (typeof raw === 'string') {
+    for (const pair of raw.split(',')) {
+      const eq = pair.indexOf('=');
+      if (eq <= 0) continue;
+      out[pair.slice(0, eq)] = pair.slice(eq + 1);
+    }
+  } else if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const [key, value] of Object.entries(raw)) out[key] = String(value);
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /** docker ps 一行 json → ContainerInfo；兼容真实 docker 的 ID 大写键与 brief 的 Id */
 function parseContainerLine(line: string): ContainerInfo {
   let raw: Record<string, unknown>;
@@ -60,6 +77,7 @@ function parseContainerLine(line: string): ContainerInfo {
     state: String(raw.State ?? ''),
     status: String(raw.Status ?? ''),
     ports: String(raw.Ports ?? ''),
+    labels: parseLabels(raw.Labels),
   };
 }
 
