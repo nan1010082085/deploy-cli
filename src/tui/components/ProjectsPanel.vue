@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue';
 import { Box, Text, useInput } from '@vue-tui/runtime';
 import { keyName, PANEL_KEY_HINTS } from '../composables/useKeymap';
+import { useListWindow } from '../composables/useListWindow';
 import type { ProjectRowVm } from '../composables/useProjects';
 
 /**
@@ -25,6 +26,8 @@ const emit = defineEmits<{
 }>();
 
 const sel = ref(0);
+// R23：长列表滚动视口（行恒 ≤ 容量，选中恒可见）
+const { win, visible, hint } = useListWindow(() => props.rows, sel);
 watch(
   () => props.rows.length,
   () => {
@@ -58,13 +61,14 @@ useInput((event) => {
 
     <Text v-if="props.error !== undefined" color="red">加载失败: {{ props.error }}</Text>
     <Text v-else-if="props.rows.length === 0" dimColor>（暂无项目）</Text>
-    <Box v-for="(row, i) in props.rows" :key="row.name" :flexDirection="'row'">
-      <Box :width="2"><Text :color="i === sel ? 'cyan' : undefined">{{ i === sel ? '>' : ' ' }}</Text></Box>
-      <Box :width="18"><Text wrap="truncate" :bold="i === sel">{{ row.name }}</Text></Box>
+    <Box v-for="(row, i) in visible" :key="row.name" :flexDirection="'row'">
+      <Box :width="2"><Text :color="win.start + i === sel ? 'cyan' : undefined">{{ win.start + i === sel ? '>' : ' ' }}</Text></Box>
+      <Box :width="18"><Text wrap="truncate" :bold="win.start + i === sel">{{ row.name }}</Text></Box>
       <Box :width="30"><Text wrap="truncate">{{ row.path }}</Text></Box>
       <Box :width="8"><Text wrap="truncate">{{ row.type }}</Text></Box>
       <Box :flexGrow="1"><Text wrap="truncate" color="red">{{ row.error ?? '' }}</Text></Box>
     </Box>
+    <Text v-if="hint !== undefined" dimColor>{{ hint }}</Text>
 
     <Text dimColor>{{ PANEL_KEY_HINTS.projects }}</Text>
   </Box>

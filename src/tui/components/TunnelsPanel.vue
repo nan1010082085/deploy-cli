@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue';
 import { Box, Text, useInput } from '@vue-tui/runtime';
 import { keyName, PANEL_KEY_HINTS } from '../composables/useKeymap';
+import { useListWindow } from '../composables/useListWindow';
 import ConfirmModal from './ConfirmModal.vue';
 import type { TunnelState } from '../../types';
 
@@ -23,6 +24,8 @@ const emit = defineEmits<{
 const sel = ref(0);
 /** 确认挂起（R21：x 停止=中断在用连接）；挂起期间面板键位全部停用 */
 const pendingStop = ref<string | null>(null);
+// R23：长列表滚动视口（行恒 ≤ 容量，选中恒可见）
+const { win, visible, hint } = useListWindow(() => props.rows, sel);
 
 watch(
   () => props.rows.length,
@@ -68,14 +71,15 @@ const STATUS_COLOR: Record<TunnelState['status'], 'green' | 'red' | 'gray'> = {
     <Text v-if="props.rows.length === 0" dimColor>（暂无隧道配置）</Text>
     <Text v-if="props.rows.length === 0" dimColor>编辑 ~/.deploy-cli/config.json 添加</Text>
 
-    <Box v-for="(t, i) in props.rows" :key="t.name" :flexDirection="'row'" :flexShrink="0">
-      <Box :width="2"><Text :color="i === sel ? 'cyan' : undefined">{{ i === sel ? '>' : ' ' }}</Text></Box>
+    <Box v-for="(t, i) in visible" :key="t.name" :flexDirection="'row'" :flexShrink="0">
+      <Box :width="2"><Text :color="win.start + i === sel ? 'cyan' : undefined">{{ win.start + i === sel ? '>' : ' ' }}</Text></Box>
       <Box :width="2"><Text :color="STATUS_COLOR[t.status]">{{ STATUS_MARK[t.status] }}</Text></Box>
-      <Box :width="24"><Text wrap="truncate" :bold="i === sel" :color="i === sel ? 'cyan' : undefined">{{ t.name }}</Text></Box>
+      <Box :width="24"><Text wrap="truncate" :bold="win.start + i === sel" :color="win.start + i === sel ? 'cyan' : undefined">{{ t.name }}</Text></Box>
       <Box :flexShrink="0"><Text dimColor>:{{ t.localPort }} -> {{ t.remoteHost }}:{{ t.remotePort }}</Text></Box>
       <Box :flexShrink="0"><Text v-if="t.autoStart" dimColor> (auto)</Text></Box>
       <Box :flexGrow="1"><Text v-if="t.message" color="red" wrap="truncate"> {{ t.message }}</Text></Box>
     </Box>
+    <Text v-if="hint !== undefined" dimColor>{{ hint }}</Text>
 
     <Text dimColor>{{ PANEL_KEY_HINTS.tunnels }}</Text>
 

@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { Box, Text, useInput } from '@vue-tui/runtime';
 import { keyName, PANEL_KEY_HINTS } from '../composables/useKeymap';
+import { useListWindow } from '../composables/useListWindow';
 import ConfirmModal from './ConfirmModal.vue';
 import type { ContainerRowVm } from '../composables/useContainers';
 
@@ -37,6 +38,8 @@ type PendingAction = keyof typeof CONFIRM_MESSAGE;
 
 const sel = ref(0);
 const pending = ref<{ action: PendingAction; name: string } | null>(null);
+// R23：长列表滚动视口（行恒 ≤ 容量，选中恒可见；行模板用 win.start + i 定位选中）
+const { win, visible, hint } = useListWindow(() => props.rows, sel);
 const confirmMessage = computed(() =>
   pending.value === null ? '' : CONFIRM_MESSAGE[pending.value.action](pending.value.name),
 );
@@ -86,15 +89,16 @@ function onConfirm(): void {
 
     <Text v-if="props.error !== undefined" color="red">加载失败: {{ props.error }}</Text>
     <Text v-else-if="props.rows.length === 0" dimColor>（暂无容器）</Text>
-    <Box v-for="(row, i) in props.rows" :key="row.id" :flexDirection="'row'">
-      <Box :width="2"><Text :color="i === sel ? 'cyan' : undefined">{{ i === sel ? '>' : ' ' }}</Text></Box>
-      <Box :width="20"><Text wrap="truncate" :bold="i === sel">{{ row.name }}</Text></Box>
+    <Box v-for="(row, i) in visible" :key="row.id" :flexDirection="'row'">
+      <Box :width="2"><Text :color="win.start + i === sel ? 'cyan' : undefined">{{ win.start + i === sel ? '>' : ' ' }}</Text></Box>
+      <Box :width="20"><Text wrap="truncate" :bold="win.start + i === sel">{{ row.name }}</Text></Box>
       <Box :width="24"><Text wrap="truncate">{{ row.image }}</Text></Box>
       <Box :width="10">
         <Text wrap="truncate" :color="row.state === 'running' ? 'green' : 'yellow'">{{ row.state }}</Text>
       </Box>
       <Box :flexGrow="1"><Text wrap="truncate" dimColor>{{ row.ports }}</Text></Box>
     </Box>
+    <Text v-if="hint !== undefined" dimColor>{{ hint }}</Text>
 
     <Text v-if="props.following !== undefined" color="green">日志跟随中: {{ props.following }}</Text>
     <Text dimColor>{{ PANEL_KEY_HINTS.containers }}</Text>

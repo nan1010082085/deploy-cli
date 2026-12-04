@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { resolve } from 'path';
 import { h, nextTick, type Component } from 'vue';
-import { createApp, type TuiInputEvent } from '@vue-tui/runtime';
+import { Box, createApp, type TuiInputEvent } from '@vue-tui/runtime';
 import { createTestHostBridge } from '@vue-tui/runtime/internal/testing';
 import ProjectsPanel from '../../src/tui/components/ProjectsPanel.vue';
 import ContainersPanel from '../../src/tui/components/ContainersPanel.vue';
@@ -362,6 +362,13 @@ describe('tui/ProjectsPanel', () => {
 // ---------- ConfirmModal（破坏性动作二次确认——spec §6.3） ----------
 
 describe('tui/ConfirmModal', () => {
+  /** R23：ConfirmModal absolute 出列布局锚定父内容盒——独立挂载需给定尺寸父容器（真实环境=面板主区，80x24 下 ≥10 行恒可容） */
+  function inSizedHost(props: Record<string, unknown>): Component {
+    return {
+      setup: () => () => h(Box, { width: 70, height: 10, flexDirection: 'column' }, () => [h(ConfirmModal, props)]),
+    } as Component;
+  }
+
   it('visible 渲染确认文案与键位提示；y/enter 确认、n/escape 取消', async () => {
     const confirmed: number[] = [];
     const cancelled: number[] = [];
@@ -372,18 +379,18 @@ describe('tui/ConfirmModal', () => {
       onCancel: () => cancelled.push(1),
     };
 
-    const a = await mountWithProps(ConfirmModal, { ...base });
+    const a = await mountWithProps(inSizedHost({ ...base }), {});
     expect(a.frame()).toContain('确认重启容器 web-1？');
     expect(a.frame()).toContain('[y] 确认');
     await a.write('y');
 
-    const b = await mountWithProps(ConfirmModal, { ...base });
+    const b = await mountWithProps(inSizedHost({ ...base }), {});
     await b.write('\r'); // enter
 
-    const c = await mountWithProps(ConfirmModal, { ...base });
+    const c = await mountWithProps(inSizedHost({ ...base }), {});
     await c.write('n');
 
-    const d = await mountWithProps(ConfirmModal, { ...base });
+    const d = await mountWithProps(inSizedHost({ ...base }), {});
     await d.write('\x1b'); // escape
 
     expect(confirmed).toEqual([1, 1]);
@@ -392,12 +399,15 @@ describe('tui/ConfirmModal', () => {
 
   it('不可见时不响应 y/n', async () => {
     let fired = 0;
-    const { write } = await mountWithProps(ConfirmModal, {
-      visible: false,
-      message: '确认重启容器 web-1？',
-      onConfirm: () => fired++,
-      onCancel: () => fired++,
-    });
+    const { write } = await mountWithProps(
+      inSizedHost({
+        visible: false,
+        message: '确认重启容器 web-1？',
+        onConfirm: () => fired++,
+        onCancel: () => fired++,
+      }),
+      {},
+    );
 
     await write('y');
     await write('n');

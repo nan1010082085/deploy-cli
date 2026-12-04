@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { Box, Text, useInput } from '@vue-tui/runtime';
 import { keyName, useModalGate } from '../composables/useKeymap';
+import { useListWindow } from '../composables/useListWindow';
 import ConfirmModal from './ConfirmModal.vue';
 import type { DeployScript } from '../../types';
 
@@ -32,6 +33,8 @@ const emit = defineEmits<{
 useModalGate(() => true);
 
 const sel = ref(0);
+// R23：长列表滚动视口（行恒 ≤ 容量，选中恒可见）
+const { win, visible, hint } = useListWindow(() => props.rows, sel);
 watch(
   () => props.rows.length,
   () => {
@@ -111,27 +114,32 @@ function key(script: DeployScript): string {
 
     <Text v-if="props.rows.length === 0" dimColor>（暂无部署脚本）——在项目 deploy/ 目录放置 *.sh 后按 [f] 重扫</Text>
 
-    <Box v-for="(s, i) in props.rows" :key="key(s)" :flexDirection="'row'" :flexShrink="0">
-      <Box :width="2"><Text :color="i === sel ? 'cyan' : undefined">{{ i === sel ? '>' : ' ' }}</Text></Box>
+    <Box v-for="(s, i) in visible" :key="key(s)" :flexDirection="'row'" :flexShrink="0">
+      <Box :width="2"><Text :color="win.start + i === sel ? 'cyan' : undefined">{{ win.start + i === sel ? '>' : ' ' }}</Text></Box>
       <Box :width="2">
         <Text v-if="props.running === key(s)" color="yellow">▸</Text>
         <Text v-else-if="s.lastResult === 'success'" color="green">✓</Text>
         <Text v-else-if="s.lastResult === 'fail'" color="red">✗</Text>
         <Text v-else> </Text>
       </Box>
-      <Box :flexGrow="1"><Text wrap="truncate" :bold="i === sel" :color="i === sel ? 'cyan' : undefined">{{ key(s) }}</Text></Box>
+      <Box :flexGrow="1"><Text wrap="truncate" :bold="win.start + i === sel" :color="win.start + i === sel ? 'cyan' : undefined">{{ key(s) }}</Text></Box>
       <Box :flexShrink="0"><Text v-if="props.running === key(s)" color="yellow">running...</Text></Box>
     </Box>
+    <Text v-if="hint !== undefined" dimColor>{{ hint }}</Text>
 
     <Text dimColor>j/k 选择 · Enter 执行 · p 传参执行 · f 重扫 · Esc 返回</Text>
 
-    <!-- 传参弹窗（旧 InputModal 文案） -->
+    <!-- 传参弹窗（旧 InputModal 文案；R23：absolute 出列布局——旧 InputModal 同款，防长列表挤压） -->
     <Box
       v-if="paramsFor"
       :flexDirection="'column'"
       :borderStyle="'round'"
       :borderColor="'cyan'"
       :padding="1"
+      :width="60"
+      :position="'absolute'"
+      :top="3"
+      :left="4"
     >
       <Text bold color="cyan">执行: {{ paramsFor.project }}/{{ paramsFor.name }}</Text>
       <Box :flexDirection="'row'" :marginTop="1" :gap="1">

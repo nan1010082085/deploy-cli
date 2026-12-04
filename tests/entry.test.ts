@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { resolveEntry } from '../src/entry';
+import { main } from '../src/cli/index';
 
 describe('入口分发（F12 收拢终态：一处 switch）', () => {
   it('无参/`tui`/`--tui-next` → 新 TUI（M2-T8 旧 UI 退役后唯一 TUI）', () => {
@@ -21,5 +22,22 @@ describe('入口分发（F12 收拢终态：一处 switch）', () => {
     expect(resolveEntry(['--version'])).toBe('cli');
     expect(resolveEntry(['help'])).toBe('cli');
     expect(resolveEntry(['deploy', 'my-app'])).toBe('cli');
+  });
+
+  it('⑥ 行为闭环（Minor#3）：cli.main 对退役/拼错开关返回 1 且报未知命令（退出码断言）', async () => {
+    const errs: string[] = [];
+    const spy = vi.spyOn(console, 'error').mockImplementation((line: unknown) => {
+      errs.push(String(line));
+    });
+    try {
+      expect(await main(['--legacy-tui'])).toBe(1);
+      expect(await main(['--legacy-tui', 'extra'])).toBe(1);
+      expect(await main(['--legacy-tu'])).toBe(1);
+      expect(await main(['--tui-nex'])).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(errs.join('\n')).toContain('未知命令: --legacy-tui');
+    expect(errs.join('\n')).toContain('未知命令: --tui-nex');
   });
 });

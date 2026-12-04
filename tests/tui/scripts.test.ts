@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { resolve } from 'path';
 import { h, type Component } from 'vue';
-import { createApp } from '@vue-tui/runtime';
+import { Box, createApp } from '@vue-tui/runtime';
 import { createTestHostBridge } from '@vue-tui/runtime/internal/testing';
 import ScriptsPanel from '../../src/tui/components/ScriptsPanel.vue';
 import { useScripts } from '../../src/tui/composables/useScripts';
@@ -40,13 +40,13 @@ beforeEach(() => {
   useLogs().clear();
 });
 
-/** 以包装根组件带 props 挂载（口径同 tests/tui/panels.test.ts） */
+/** 以包装根组件带 props 挂载（口径同 tests/tui/panels.test.ts；R23：定尺寸父容器模拟面板主区——absolute 弹窗锚定父内容盒） */
 async function mountWithProps(root: Component, props: Record<string, unknown>) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   let frame = '';
   const bridge = createTestHostBridge({ onFrame: (f) => (frame = f.dynamic) });
-  const app = createApp({ setup: () => () => h(root, props) });
+  const app = createApp({ setup: () => () => h(Box, { width: 80, height: 20, flexDirection: 'column' }, () => [h(root, props)]) });
   bridge.mount(app, { stdin, stdout, color: false });
   await app.waitUntilRenderFlush();
   return {
