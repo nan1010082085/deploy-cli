@@ -129,7 +129,9 @@ function key(script: DeployScript): string {
 
     <Text dimColor>j/k 选择 · Enter 执行 · p 传参执行 · f 重扫 · Esc 返回</Text>
 
-    <!-- 传参弹窗（旧 InputModal 文案；R23：absolute 出列布局——旧 InputModal 同款，防长列表挤压） -->
+    <!-- 传参弹窗（旧 InputModal 文案；R23：absolute 出列布局——旧 InputModal 同款，防长列表挤压）。
+         立规矩（M2 终审收口）：凡 absolute 出列的浮层一律带背景+显式色——backgroundColor 铺满防下层行透字，
+         文案显式着色（标题黄/正文白/键位白+dim）双主题可读，照抄 ConfirmModal 模式。 -->
     <Box
       v-if="paramsFor"
       :flexDirection="'column'"
@@ -140,14 +142,15 @@ function key(script: DeployScript): string {
       :position="'absolute'"
       :top="3"
       :left="4"
+      backgroundColor="black"
     >
-      <Text bold color="cyan">执行: {{ paramsFor.project }}/{{ paramsFor.name }}</Text>
+      <Text bold color="yellow">执行: {{ paramsFor.project }}/{{ paramsFor.name }}</Text>
       <Box :flexDirection="'row'" :marginTop="1" :gap="1">
-        <Text dimColor>参数:</Text>
-        <Text bold color="cyan">{{ paramsText }}_</Text>
+        <Text color="white">参数:</Text>
+        <Text bold color="white">{{ paramsText }}_</Text>
       </Box>
       <Box :flexDirection="'row'" :marginTop="1">
-        <Text dimColor>[Enter] 执行 [Esc] 取消</Text>
+        <Text color="white" dimColor>[Enter] 执行 [Esc] 取消</Text>
       </Box>
     </Box>
 

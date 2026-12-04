@@ -171,6 +171,22 @@ describe('tui/useTunnels 隧道数据面', () => {
     expect(useLogs().logs.value).toEqual([]);
   });
 
+  it('R24 锚：会话内新增服务器/隧道后 start 重读配置可启动（操作时 loadConfig，不需重启 TUI；mock config 可变注入）', async () => {
+    const fake = fakeManager(makeRows());
+    // mock config 可变注入：load() 每次返回当前配置快照（模拟 loadConfig 读盘返回新对象——过期快照缺陷的触发条件）
+    let cfg: AppConfig = { servers: [], tunnels: [], projects: [] };
+    const { start } = useTunnels({ load: () => cfg, manager: fake });
+
+    await start('web');
+    expect(fake.calls.start).toEqual([]); // 会话开始时配置无 web → 静默 no-op（v0.1.0 等价）
+
+    // 会话内 config.json 新增服务器+隧道（loadConfig 重读返回新快照）
+    cfg = configOf();
+    await start('web'); // 修复前：composable 创建时的一次性快照无 web → 静默 no-op，需重启 TUI
+
+    expect(fake.calls.start).toEqual(['web']);
+  });
+
   it('start 已运行：warn「已在运行」不重复启动（不误标 error 行——旧实现误标，意图行为修正）', async () => {
     const rows = makeRows();
     rows[0]!.status = 'running';

@@ -395,4 +395,15 @@ describe('core/tunnel createTunnelManager 状态机（M2-T7 自 src/lib/tunnel.t
     expect(seen).toEqual([]);
     manager.stopAll();
   });
+
+  it('R24 锚：createTunnelManager 接受 config getter——操作时重读（会话内新增隧道 states() 即刻可见）', () => {
+    // mock config 可变注入：getter 每次返回当前配置快照（模拟 loadConfig 读盘返回新对象）
+    let cfg = configOf([], []);
+    const manager = createTunnelManager(() => cfg);
+    expect(manager.states()).toEqual([]);
+
+    // 会话内 config.json 新增服务器+隧道
+    cfg = configOf([serverConfig()], [tunnelConfig()]);
+    expect(manager.states().map((t) => t.name)).toEqual(['t1']); // 修复前（构造时快照）红
+  });
 });

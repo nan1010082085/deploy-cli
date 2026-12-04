@@ -28,11 +28,14 @@ export interface UseScriptsReturn {
  */
 export function useScripts(opts: UseScriptsOpts = {}): UseScriptsReturn {
   const { info, success, warn, error: logError } = useLogs();
-  const config = opts.load ? opts.load() : loadConfig();
+  const load = opts.load ?? loadConfig;
   const rows = ref<DeployScript[]>([]);
   const running = ref<string | null>(null);
 
   function scan(name?: string): void {
+    // R24：操作时重读配置（对齐 useProjects/useDeployRun 模式）——创建时一次性快照会在会话内
+    // 向导新建项目后过期（scan(name) 报「0 个项目」，需重启 TUI）
+    const config = load();
     const projects = name === undefined ? config.projects : config.projects.filter((p) => p.name === name);
     const all: DeployScript[] = [];
     for (const project of projects) {

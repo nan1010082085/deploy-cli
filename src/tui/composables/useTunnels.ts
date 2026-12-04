@@ -5,9 +5,9 @@ import type { AppConfig, TunnelState } from '../../types';
 import { useLogs } from './useLogs';
 
 export interface UseTunnelsOpts {
-  /** 配置读取（默认 loadConfig；测试注入） */
+  /** 配置读取（默认 loadConfig；测试注入）——操作时重读（R24），非创建时快照 */
   load?: () => AppConfig;
-  /** 隧道管理器（默认 createTunnelManager(load())；测试注入） */
+  /** 隧道管理器（默认 createTunnelManager(load)——manager 持 loader 操作时重读；测试注入） */
   manager?: TunnelManager;
 }
 
@@ -34,8 +34,10 @@ export interface UseTunnelsReturn {
  */
 export function useTunnels(opts: UseTunnelsOpts = {}): UseTunnelsReturn {
   const { info, success, warn, error: logError } = useLogs();
-  const config = opts.load ? opts.load() : loadConfig();
-  const manager = opts.manager ?? createTunnelManager(config);
+  const load = opts.load ?? loadConfig;
+  // R24：manager 持 loader（非创建时快照）——start/states/autoStart 操作时重读配置，
+  // 会话内新增服务器/隧道即刻可见可启，不需重启 TUI
+  const manager = opts.manager ?? createTunnelManager(load);
   const tunnels = ref<TunnelState[]>(manager.states());
   /** 连接建立中的隧道名（T7#3 安全增强：握手窗口内重复按 s 拦截，不建双连接——v0.1.0 继承竞态） */
   const starting = new Set<string>();
@@ -53,6 +55,9 @@ export function useTunnels(opts: UseTunnelsOpts = {}): UseTunnelsReturn {
   });
 
   async function start(name: string): Promise<void> {
+    // R24：操作时重读配置（对齐 useProjects/useDeployRun 模式）——创建时一次性快照会在
+    // 会话内 config.json 新增隧道后过期（start 静默 no-op，需重启 TUI）
+    const config = load();
     const tunnel = config.tunnels.find((t) => t.name === name);
     if (!tunnel) return; // v0.1.0 等价：未知隧道静默
     const server = config.servers.find((s) => s.name === tunnel.server);

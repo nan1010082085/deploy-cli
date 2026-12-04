@@ -41,13 +41,13 @@ beforeEach(() => {
 });
 
 /** 以包装根组件带 props 挂载（口径同 tests/tui/panels.test.ts；R23：定尺寸父容器模拟面板主区——absolute 弹窗锚定父内容盒） */
-async function mountWithProps(root: Component, props: Record<string, unknown>) {
+async function mountWithProps(root: Component, props: Record<string, unknown>, color: boolean | 'truecolor' = false) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   let frame = '';
   const bridge = createTestHostBridge({ onFrame: (f) => (frame = f.dynamic) });
   const app = createApp({ setup: () => () => h(Box, { width: 80, height: 20, flexDirection: 'column' }, () => [h(root, props)]) });
-  bridge.mount(app, { stdin, stdout, color: false });
+  bridge.mount(app, { stdin, stdout, color });
   await app.waitUntilRenderFlush();
   return {
     app,
@@ -145,6 +145,25 @@ describe('tui/useScripts 脚本扫描/执行（v0.1.0 useDeploy 等价迁移）'
     scan('proj-b');
 
     expect(rows.value.map((s) => `${s.project}/${s.name}`)).toEqual(['proj-b/b.sh', 'proj-b/c.sh']);
+    expect(useLogs().logs.value.map((l) => l.message)).toContain('扫描完成: 1 个项目, 2 个脚本');
+  });
+
+  it('R24 锚：会话内新建项目后 scan(name) 即刻可见（操作时重读 config，不需重启 TUI；mock config 可变注入）', () => {
+    const projA = tmpProjectWith({ 'a.sh': 'echo a' });
+    const projB = tmpProjectWith({ 'b.sh': 'echo b', 'c.sh': 'echo c' });
+    // mock config 可变注入：load() 每次返回当前配置快照（模拟 loadConfig 读盘返回新对象——过期快照缺陷的触发条件）
+    let cfg: AppConfig = configWith(projA);
+    const { rows, scan } = useScripts({ load: () => cfg });
+
+    scan('proj-b');
+    expect(rows.value).toEqual([]); // 会话开始时项目未建 → 扫不到
+    expect(useLogs().logs.value.map((l) => l.message)).toContain('扫描完成: 0 个项目, 0 个脚本');
+
+    // 会话内向导新建项目（config.json 变化——loadConfig 重读返回新快照）
+    cfg = configWith(projA, { ...projB, name: 'proj-b' });
+    scan('proj-b'); // 修复前：composable 创建时的一次性快照无 proj-b → 「0 个项目」，需重启 TUI
+
+    expect(rows.value.map((s) => s.name)).toEqual(['b.sh', 'c.sh']);
     expect(useLogs().logs.value.map((l) => l.message)).toContain('扫描完成: 1 个项目, 2 个脚本');
   });
 });
@@ -270,5 +289,66 @@ describe('tui/ScriptsPanel（R20 浮层）', () => {
 
     expect(runs).toEqual([['docs.sh', []]]);
     expect(refreshed).toBe(1);
+  });
+
+  // ---------- M2 终审修复（R23 同类缺陷收口）：absolute 出列浮层一律带背景+显式色，不透字 ----------
+
+  /** 12 行长脚本夹具（deploy-00..11；弹窗 top3 矩形盖住 01-09，00/10/11 在矩形外） */
+  function manyScripts(): DeployScript[] {
+    return Array.from({ length: 12 }, (_, i) => ({
+      project: 'proj',
+      name: `deploy-${String(i).padStart(2, '0')}.sh`,
+      path: `/srv/proj/deploy/deploy-${String(i).padStart(2, '0')}.sh`,
+    }));
+  }
+
+  it('【Important 锚】长脚本列表 p 传参弹窗不透字：弹窗矩形内被盖行不透出、三行内容可读', async () => {
+    const { write, frame } = await mountWithProps(ScriptsPanel, {
+      project: 'proj',
+      rows: manyScripts(),
+      running: null,
+    });
+
+    await write('p');
+    const out = frame();
+
+    // 弹窗三行内容可读（旧 InputModal 文案）
+    expect(out).toContain('执行: proj/deploy-00.sh'); // 标题=选中脚本全名
+    expect(out).toContain('参数:');
+    expect(out).toContain('[Enter] 执行 [Esc] 取消');
+
+    // 不透字：弹窗矩形盖住的 01-09 行名不得透出（修复前 deploy-02/04/06/08.sh 整行透出、03/05/07/09 碎片混入弹窗内部）
+    for (let i = 1; i <= 9; i++) {
+      expect(out).not.toContain(`deploy-${String(i).padStart(2, '0')}.sh`);
+    }
+    // 弹窗矩形外上下行仍可见（弹窗只盖该盖的）
+    expect(out).toContain('proj/deploy-10.sh');
+    expect(out).toContain('proj/deploy-11.sh');
+
+    await write('\x1b'); // 收尾关闭弹窗
+  });
+
+  it('【Important 锚】传参弹窗属性存在：backgroundColor 铺满（40m 整段涂底）+ 文案显式色（标题黄/正文白/键位白+dim）', async () => {
+    const { write, frame } = await mountWithProps(
+      ScriptsPanel,
+      { project: 'proj', rows: manyScripts(), running: null },
+      'truecolor',
+    );
+
+    await write('p');
+    const out = frame();
+
+    // 背景铺满：黑底 40m 出现且整段空白全涂（下层行不再从未涂单元透出）
+    const ESC = String.fromCharCode(27);
+    expect(out).toContain(ESC + '[40m');
+    expect(out).toMatch(new RegExp(ESC + '\\[40m {40,}' + ESC + '\\[49m'));
+
+    // 文案显式色（照抄 ConfirmModal 模式：标题 bold 黄 / 正文白 / 输入回显 bold 白 / 键位白+dim）
+    expect(out).toContain(ESC + '[1m' + ESC + '[33m执行: proj/deploy-00.sh');
+    expect(out).toContain(ESC + '[37m参数:');
+    expect(out).toContain(ESC + '[1m' + ESC + '[37m_'); // 参数输入回显 + 光标
+    expect(out).toContain(ESC + '[37m' + ESC + '[2m[Enter] 执行 [Esc] 取消');
+
+    await write('\x1b'); // 收尾关闭弹窗
   });
 });

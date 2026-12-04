@@ -72,14 +72,15 @@ function createSSHConn(server: ServerConfig): Promise<Client> {
 
 /** 隧道管理器实现 */
 class TunnelManagerImpl implements TunnelManager {
-  private readonly config: AppConfig;
+  /** 配置解析（R24：操作时重读——传对象=固定配置，传 getter=每次操作取当前配置，会话内改动即刻生效） */
+  private readonly config: () => AppConfig;
   private readonly activeTunnels = new Map<string, { server: NetServer; conn: Client }>();
   /** 失败/断开原因（states() 行 overlay；成功启动/手动停止时清除） */
   private readonly lastError = new Map<string, string>();
   private readonly handlers = new Set<(event: TunnelEvent) => void>();
 
-  constructor(config: AppConfig) {
-    this.config = config;
+  constructor(config: AppConfig | (() => AppConfig)) {
+    this.config = typeof config === 'function' ? config : () => config;
   }
 
   private emit(event: TunnelEvent): void {
@@ -101,10 +102,11 @@ class TunnelManagerImpl implements TunnelManager {
   }
 
   private async startInner(name: string): Promise<void> {
-    const tunnel = this.config.tunnels.find((t) => t.name === name);
+    const config = this.config(); // R24：操作时重读配置
+    const tunnel = config.tunnels.find((t) => t.name === name);
     if (!tunnel) throw new Error(`未找到隧道: ${name}`);
     if (this.activeTunnels.has(name)) throw new Error(`隧道 "${name}" 已在运行`);
-    const server = this.config.servers.find((s) => s.name === tunnel.server);
+    const server = config.servers.find((s) => s.name === tunnel.server);
     if (!server) throw new Error(`找不到服务器: ${tunnel.server}`);
 
     this.log('info', `正在连接 ${server.host}...`);
@@ -185,7 +187,7 @@ class TunnelManagerImpl implements TunnelManager {
   }
 
   states(): TunnelState[] {
-    return this.config.tunnels.map((t) => {
+    return this.config().tunnels.map((t) => { // R24：操作时重读配置
       const running = this.activeTunnels.has(t.name);
       const error = running ? undefined : this.lastError.get(t.name);
       return {
@@ -202,7 +204,7 @@ class TunnelManagerImpl implements TunnelManager {
   }
 
   async autoStart(): Promise<void> {
-    for (const tunnel of this.config.tunnels) {
+    for (const tunnel of this.config().tunnels) { // R24：操作时重读配置
       if (!tunnel.autoStart) continue;
       if (this.activeTunnels.has(tunnel.name)) continue;
       try {
@@ -222,7 +224,8 @@ class TunnelManagerImpl implements TunnelManager {
   }
 }
 
-/** 创建隧道管理器（ssh2 隧道沿用 v0.1.0 逻辑重构——spec 6.2 core/tunnel.ts） */
-export function createTunnelManager(config: AppConfig): TunnelManager {
+/** 创建隧道管理器（ssh2 隧道沿用 v0.1.0 逻辑重构——spec 6.2 core/tunnel.ts；
+ *  config 传 getter 时操作时重读配置（R24），传对象时为固定配置） */
+export function createTunnelManager(config: AppConfig | (() => AppConfig)): TunnelManager {
   return new TunnelManagerImpl(config);
 }
