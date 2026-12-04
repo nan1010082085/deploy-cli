@@ -173,8 +173,12 @@ function parseEnv(value: string): Record<string, string> | undefined {
 /** 表单值 → createManagedProject input（Task 3 冻结签名逐字：name/type/image/ports/volumes/env/root/nginx/services） */
 function toCreateInput(type: ProjectType, values: Record<string, string>): CreateInput {
   const input: CreateInput = { name: (values['name'] ?? '').trim(), type };
-  const services = splitList(values['services'] ?? '');
-  if (services !== undefined) input.services = services;
+  // R19：services 仅 compose 型纳入——它是 compose 表单字段，跨类型切换后残留在 values 会静默带进
+  // image/static 落盘（core R14/F10 注释明示的「静默错滤」：部署/状态按 service label 全等永不命中）
+  if (type === 'compose') {
+    const services = splitList(values['services'] ?? '');
+    if (services !== undefined) input.services = services;
+  }
   if (type === 'image') {
     input.image = (values['image'] ?? '').trim();
     const ports = splitList(values['ports'] ?? '');
@@ -353,6 +357,12 @@ export function useWizard(opts: UseWizardOpts = {}): UseWizardReturn {
   /** 落盘（ConfirmModal y）：走 createManagedProject；失败降级 message 留在预览步可重试 */
   function confirm(): void {
     confirmOpen.value = false;
+    // R19 TOCTOU 兜底：compose 就位状态可能在预览后被改（文件被删）——落盘前复检，未就位不得创建
+    if (projectType.value === 'compose' && !composeExists(values['name'] ?? '')) {
+      composeReady.value = false;
+      message.value = 'compose 文件未就位（状态已变化）：请重新放入后按 c 重检，再确认创建';
+      return;
+    }
     try {
       const result = create(toCreateInput(projectType.value, values));
       created.value = result;

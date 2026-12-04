@@ -181,6 +181,42 @@ describe('tui App 键位交互冒烟（test host bridge）', () => {
     await app.waitUntilExit();
   });
 
+  it('R19 锚：n 开向导后全局键停用（q 不退出、3 不切面板）；esc 关闭后恢复', async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    let frame = '';
+    const bridge = createTestHostBridge({ onFrame: (f) => (frame = f.dynamic) });
+    const app = createApp(App);
+    let exited = false;
+    void app.waitUntilExit().then(() => (exited = true));
+    bridge.mount(app, { stdin, stdout, color: false });
+    await app.waitUntilRenderFlush();
+
+    await bridge.writeInput('n'); // 创建向导
+    await app.waitUntilRenderFlush();
+    expect(frame).toContain('第 1 步');
+    expect(frame).toContain('创建向导');
+
+    await bridge.writeInput('q'); // 模态闸：不退出（删 useModalGate 此处必红）
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(exited).toBe(false);
+    expect(frame).toContain('创建向导');
+
+    await bridge.writeInput('3'); // 模态闸：不切 Deploy
+    expect(frame).toContain('创建向导');
+    expect(frame).not.toContain('3. Deploy 部署');
+
+    await bridge.writeInput('\x1b'); // esc 关闭向导
+    expect(frame).toContain('1. Projects 项目');
+
+    await bridge.writeInput('3'); // 恢复：可切面板
+    expect(frame).toContain('3. Deploy 部署');
+
+    await bridge.writeInput('q');
+    await app.waitUntilExit();
+    expect(exited).toBe(true);
+  });
+
   it('R18：x 确认后 remove 带 force:true 透传 DockerApi（运行中容器删除）', async () => {
     mockDocker.removeCalls.length = 0;
     const stdin = new PassThrough();

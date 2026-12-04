@@ -142,6 +142,29 @@ describe('tui/useWizard 三类输入流', () => {
   });
 });
 
+describe('tui/useWizard R19 评审修复锚', () => {
+  it('services 跨类型不泄漏：compose 填 services→切 image→create 不带 services、预览无 services', () => {
+    const { calls, create } = fakeCreate();
+    const w = useWizard({ create, composeExists: () => true });
+
+    enterForm(w, 0); // compose
+    fillFields(w, ['my-app', 'web, worker', '', '', '']); // name + services
+    w.handleKey('escape'); // → 类型步
+    w.handleKey('down'); // → image
+    w.handleKey('enter'); // → image 表单（services 残留在 values，但表单无该字段清不掉）
+    w.handleKey('tab'); // name 已有值 → 切到 image
+    typeChars(w, 'nginx:alpine');
+    w.handleKey('enter');
+    expect(w.previewYaml.value).not.toContain('services');
+
+    w.handleKey('enter');
+    w.confirm();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toEqual({ name: 'my-app', type: 'image', image: 'nginx:alpine' });
+    expect(calls[0]!.services).toBeUndefined(); // 不得静默带 services（R14/F10 静默错滤）
+  });
+});
+
 describe('tui/useWizard 非法输入拒绝（即时提示）', () => {
   it('非法字段即时提示 + enter 不得进预览：name 大写 / 缺 image / env 格式错', () => {
     const { calls, create } = fakeCreate();
@@ -327,6 +350,34 @@ describe('tui/useWizard compose 引导闸（concern④）', () => {
     w.handleKey('enter');
     expect(w.confirmOpen.value).toBe(true);
     expect(checked).toBe(0); // image 型不查 compose 文件
+  });
+
+  it('compose 闸 TOCTOU（R19）：预览就位后文件被删，confirm 不落盘并提示重检；重检后可落盘', () => {
+    const { calls, create } = fakeCreate();
+    let ready = true;
+    const w = useWizard({ create, composeExists: () => ready });
+
+    enterForm(w, 0);
+    fillFields(w, ['deploy-cli-test-web', '', '', '', '']);
+    w.handleKey('enter');
+    expect(w.composeReady.value).toBe(true);
+    w.handleKey('enter');
+    expect(w.confirmOpen.value).toBe(true);
+
+    ready = false; // 按 y 前文件被删（TOCTOU）
+    w.confirm();
+    expect(calls).toEqual([]); // 不得落盘
+    expect(w.created.value).toBeUndefined();
+    expect(w.composeReady.value).toBe(false);
+    expect(w.message.value).toContain('重检');
+
+    // 重新放入后 c 重检 → 可完成
+    ready = true;
+    w.handleKey('c');
+    w.handleKey('enter');
+    w.confirm();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.type).toBe('compose');
   });
 
   it('返回路径：preview esc→form、form esc→type、type esc→close；created 后 enter/esc 关闭', () => {
