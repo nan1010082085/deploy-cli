@@ -21,7 +21,7 @@
 | F7 | Minor | applySite ssl:'acme' 在 requestCert 失败时保留 HTTP 块（部分成功），异常未告知「站点已上线 HTTP-only」 | `src/core/nginx.ts:257-262` | 随批修（Task 2，失败信息补状态） |
 | F8 | Minor | 超时 SIGTERM/SIGKILL 只打直接子进程，`bash -c` 钩子/构建的孙进程可能成孤儿继续跑 | `src/core/exec.ts:105-106` | 随批修（低优先） |
 | F9 | Minor | 子命令对 `-h/--help`/`-` 开头参数处理不一致：`project remove`、`nginx remove` 把 `--help` 当名字，报「未找到项目/非法 slug」而非用法 | `src/cli/commands/project.ts:74-84`、`src/cli/commands/nginx.ts:81-89` | 随批修（并入 T2#6 同款处理） |
-| F10 | Minor | `DeployYaml.services` 仅解析不消费，模型注释承诺（compose 型 services）在流水线无落点 | `src/core/types.ts:7`（消费方不存在） | 结构性（删字段或补实现，交 Task 2 裁） |
+| F10 | Minor | `DeployYaml.services` 仅解析不消费，模型注释承诺（compose 型 services）在流水线无落点 | `src/core/types.ts:7`（消费方不存在） | 结构性（删字段或补实现，交 Task 3） |
 | F11 | Minor | 三条测试缺口：config asArray 非数组报错路径、nginx reload 失败路径、exec 超时码 124 映射均无单测 | `tests/core/config.test.ts`、`tests/core/nginx.test.ts`、`tests/core/exec.test.ts` | 随批修（随对应修复补测） |
 | F12 | Minor | `'tui'` 分发在 bin.ts、USAGE 在 cli/index.ts；`main(['tui'])` 会报「未知命令: tui」，入口职责划分将在 Task 4/7 扩 bin 时放大 | `src/bin.ts:4-5`、`src/cli/index.ts:10-11,43-46` | 结构性（交 Task 4/7） |
 | F13 | Minor | `runDeploy` 内 `buildSpec(project, false)` 硬编码带 ssl；deploy 无 `--no-ssl` 等价开关，acme 项目部署必须走签发（想 HTTP-only 只能 `--no-nginx` 绕行） | `src/core/deploy.ts:155` | 随批修（可选，加透传或 USAGE 说明） |
@@ -190,7 +190,7 @@ deploy.yaml 模型（读/校验/写）+ 注册表 + image 型 compose 生成。�
 | 聚合降级（无 healthUrl→http undefined；nginx 目录缺失不抛） | :82-92 | health.test.ts:137,165 | ✅ |
 | findProjectContainers all:true 硬编码 | :61 | — | ✅（结构性条目→Task 2#14 清单，ps/status 口径对齐） |
 
-## 8. cli/（`src/cli/index.ts` + 7 命令，754 行）
+## 8. cli/（`src/cli/index.ts` + 7 命令，724 行）
 
 ### 8.1 职责与接口
 `main(argv): Promise<number>`（index.ts:21）分发 doctor/ps/logs/project/nginx/deploy/status/help，返回退出码；未知命令中文报错+用法退出 1（:43-46）。各命令统一签名 `cmd(args, options?) => Promise<number>`，options 可注入 log/error/Runner/DockerApi/NginxApi/load/save/isTTY（测试接缝）。调用方：`bin.ts`。
@@ -208,7 +208,7 @@ deploy.yaml 模型（读/校验/写）+ 注册表 + image 型 compose 生成。�
 | 承诺 | 实现 | 测试 | 结论 |
 |---|---|---|---|
 | 退出码语义（失败 1/帮助 0/警告不影响） | 各命令 | doctor.test.ts:14,60；project.test.ts:106,151；deploy.test.ts:207,225 | ✅ |
-| 输出中文、失败含命令原文+stderr 摘要 | ps.ts:120/logs.ts:174 系 | ps.test.ts:120,174；cli/nginx.test.ts:161 | ✅ |
+| 输出中文、失败含命令原文+stderr 摘要 | tests/cli/ps.test.ts:120,174 系 | ps.test.ts:120,174；cli/nginx.test.ts:161 | ✅ |
 | 非 TTY 部署须显式 --yes | deploy.ts:77-81 | deploy.test.ts:110,135,161 | ✅ |
 | ps --project 精确归属（与 status/deploy 同口径） | ps.ts:74-78 | ps.test.ts:64 | ✅ |
 | 配置损坏不裸崩（干净报错退出 1） | 各命令 try/catch | ps.test.ts:92；project.test.ts:51 | ✅ |

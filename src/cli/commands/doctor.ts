@@ -1,13 +1,15 @@
-import { accessSync, constants } from 'node:fs';
+import { accessSync, constants, existsSync } from 'node:fs';
 import { run, type Runner } from '../../core/exec';
+import { ACME_BIN, acmeProbeCommand, certbotProbeCommand, resolveNginxPaths } from '../../core/nginx';
 
 export interface DoctorOptions {
   runner?: Runner;
   log?: (line: string) => void;
   canWrite?: (path: string) => boolean;
+  /** nginx 布局探测（默认 existsSync；测试注入） */
+  exists?: (path: string) => boolean;
 }
 
-const SITES_AVAILABLE = '/etc/nginx/sites-available';
 const MIN_NODE_MAJOR = 20;
 /** 单项检查超时，防 docker/nginx 卡死挂死 doctor */
 const PROBE_TIMEOUT_MS = 10_000;
@@ -83,17 +85,30 @@ export async function doctor(options: DoctorOptions = {}): Promise<number> {
     fail(`nginx 不可用（nginx -v 失败）: ${nginx.detail}`);
   }
 
-  // 部署配置目录可写
-  if (canWrite(SITES_AVAILABLE)) {
-    pass(`${SITES_AVAILABLE} 可写`);
+  // 部署配置目录可写（F2：对齐 nginx 模块 resolveNginxPaths 双布局，不再硬编码 sites-available；
+  // sites 模式补查 sites-enabled——软链写不进时部署必败）
+  const exists = options.exists ?? existsSync;
+  const paths = resolveNginxPaths(exists);
+  if (canWrite(paths.sitesAvailable)) {
+    pass(`${paths.sitesAvailable} 可写`);
   } else {
-    fail(`${SITES_AVAILABLE} 不可写`);
+    fail(`${paths.sitesAvailable} 不可写`);
+  }
+  if (paths.sitesEnabled) {
+    if (canWrite(paths.sitesEnabled)) {
+      pass(`${paths.sitesEnabled} 可写`);
+    } else {
+      fail(`${paths.sitesEnabled} 不可写（sites-enabled 软链无法创建）`);
+    }
   }
 
-  // 证书工具 acme.sh / certbot：缺→仅警告，不降退出码
-  const acme = await probe(runner, 'acme.sh', ['--version']);
-  const certbot = await probe(runner, 'certbot', ['--version']);
-  const certTools = [acme.ok && 'acme.sh', certbot.ok && 'certbot'].filter(Boolean).join(' / ');
+  // 证书工具 acme.sh / certbot：缺→仅警告，不降退出码（F1：探测与 requestCert 实际路径/命令同一 helper，
+  // 不再探 PATH 的 acme.sh 造成假警告/假绿）
+  const acmeCmd = acmeProbeCommand();
+  const certbotCmd = certbotProbeCommand();
+  const acme = await probe(runner, acmeCmd.cmd, acmeCmd.args);
+  const certbot = await probe(runner, certbotCmd.cmd, certbotCmd.args);
+  const certTools = [acme.ok && `acme.sh（${ACME_BIN}）`, certbot.ok && 'certbot'].filter(Boolean).join(' / ');
   if (certTools) {
     pass(`证书工具可用（${certTools}）`);
   } else {

@@ -12,6 +12,8 @@ export interface StatusCliOptions {
   load?: () => AppConfig;
   runner?: Runner;
   docker?: DockerApi;
+  /** nginx conf 判定（默认 createNginx；测试注入，M2-T2 #11） */
+  nginx?: { listSites(): Promise<string[]> };
 }
 
 const USAGE = `用法: deploy-cli status [project]
@@ -81,7 +83,22 @@ export async function status(args: string[], options: StatusCliOptions = {}): Pr
         log(`${row.name}\t配置不可用\t-\t-`);
         continue;
       }
-      log(formatRow(await checkProjectHealth(row.config, { docker: options.docker, runner: options.runner })));
+      // M2-T2 #10：单项目异常按行降级（标错行、继续），不得一坏全断
+      try {
+        log(
+          formatRow(
+            await checkProjectHealth(row.config, {
+              docker: options.docker,
+              runner: options.runner,
+              nginx: options.nginx,
+            }),
+          ),
+        );
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        error(`项目健康检查失败: ${row.name}: ${reason}`);
+        log(`${row.name}\t检查失败\t-\t-`);
+      }
     }
     return 0;
   } catch (err) {

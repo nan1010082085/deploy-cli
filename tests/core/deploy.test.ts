@@ -316,7 +316,7 @@ describe('core/deploy 步骤跳过口径', () => {
     expect(calls.some((c) => c.cmd === 'git')).toBe(false);
   });
 
-  it('static 型跳过 build/up（自定义 build 命令也不跑）', async () => {
+  it('static 型跳过 build/up（自定义 build 命令也不跑），但发 warn 提示改用 pre 钩子（M2-T2 #12）', async () => {
     const cwd = tmpDir();
     const project: DeployYaml = {
       name: 'deploy-cli-test',
@@ -328,7 +328,7 @@ describe('core/deploy 步骤跳过口径', () => {
     const { runner, calls } = fakeRunner();
     const dock = fakeDocker();
     const ngx = fakeNginx();
-    const { onEvent, pairs } = collectEvents();
+    const { onEvent, pairs, events } = collectEvents();
 
     const result = await runDeploy(project, {
       cwd,
@@ -339,7 +339,11 @@ describe('core/deploy 步骤跳过口径', () => {
     });
 
     expect(result).toEqual({ ok: true });
-    expect(pairs()).toEqual(['nginx/start', 'nginx/ok']);
+    expect(pairs()).toEqual(['build/warn', 'nginx/start', 'nginx/ok']);
+    const warn = events.find((e) => e.status === 'warn');
+    expect(warn?.step).toBe('build');
+    expect(warn?.line).toContain('deploy.build');
+    expect(warn?.line).toContain('pre');
     expect(dock.composeBuild).toEqual([]);
     expect(dock.composeUp).toEqual([]);
     expect(calls.some((c) => c.cmd === 'bash')).toBe(false);
@@ -347,6 +351,29 @@ describe('core/deploy 步骤跳过口径', () => {
     expect(ngx.applied).toEqual([
       { slug: 'deploy-cli-test', serverName: 'deploy-cli-test.pyflow.icu', ssl: 'none', root: '/var/www/deploy-cli-test' },
     ]);
+  });
+
+  it('static 型无自定义 build 不发 warn（#12 仅在静默忽略发生时提示）', async () => {
+    const cwd = tmpDir();
+    const project: DeployYaml = {
+      name: 'deploy-cli-test',
+      type: 'static',
+      root: '/var/www/deploy-cli-test',
+      nginx: { domain: 'deploy-cli-test.pyflow.icu', ssl: 'none' },
+      deploy: { update: 'none' },
+    };
+    const { onEvent, pairs } = collectEvents();
+
+    const result = await runDeploy(project, {
+      cwd,
+      onEvent,
+      runner: fakeRunner().runner,
+      docker: fakeDocker().docker,
+      nginx: fakeNginx().nginx,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(pairs()).toEqual(['nginx/start', 'nginx/ok']);
   });
 
   it('applyNginx:false 跳过 nginx（applySite 不调用）', async () => {

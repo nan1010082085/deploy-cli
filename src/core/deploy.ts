@@ -10,10 +10,10 @@ import type { DeployYaml } from './types';
 /** 流水线步骤：R10 裁定在 brief 冻结接口上扩 'post'（上线后钩子，health 之后） */
 export type StepName = 'update' | 'pre' | 'build' | 'up' | 'nginx' | 'health' | 'post';
 
-/** 流水线进度事件：line 在 start=命令原文、在 fail=失败信息（命令原文+stderr 摘要）；ok 不带 line */
+/** 流水线进度事件：line 在 start=命令原文、在 fail=失败信息（命令原文+stderr 摘要）、在 warn=提示文案；ok 不带 line */
 export interface DeployEvent {
   step: StepName;
-  status: 'start' | 'ok' | 'fail';
+  status: 'start' | 'ok' | 'fail' | 'warn';
   line?: string;
 }
 
@@ -118,6 +118,14 @@ export async function runDeploy(project: DeployYaml, opts: DeployOptions): Promi
 
   const composeFile = project.composeFile ?? 'docker-compose.yml';
   const customBuild = project.deploy?.build;
+  // M2-T2 #12：static 型 deploy.build 会被静默忽略——改为显式 warn，提示改用 pre 钩子（USAGE 同步注明）
+  if (project.type === 'static' && customBuild !== undefined) {
+    emit({
+      step: 'build',
+      status: 'warn',
+      line: 'static 型项目不执行 build，deploy.build 已忽略；如需构建步骤请改用 deploy.pre 钩子',
+    });
+  }
   // static 无容器不构建；image 无 Dockerfile（compose 文件 up 步才生成），仅自定义 build 有意义
   if (project.type !== 'static' && (customBuild !== undefined || project.type === 'compose')) {
     const stopped = await step('build', customBuild ?? `docker compose -f ${composeFile} build`, async () => {

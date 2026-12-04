@@ -60,7 +60,8 @@ describe('cli/doctor', () => {
   it('齐全时退出码 0 且缺 acme/certbot 仅警告', async () => {
     const lines: string[] = [];
     const runner: Runner = async (cmd) => {
-      if (cmd === 'acme.sh' || cmd === 'certbot') throw enoent(cmd);
+      // acme.sh/certbot 探测走 sh（与 requestCert 同款），均返回非零=缺席
+      if (cmd === 'sh') return { code: 1, stdout: '', stderr: '' };
       return { code: 0, stdout: '', stderr: '' };
     };
     const code = await doctor({
@@ -72,5 +73,68 @@ describe('cli/doctor', () => {
     const output = lines.join('\n');
     expect(output).toContain('警告');
     expect(output).toMatch(/acme\.sh|certbot/);
+  });
+
+  it('证书探测对齐 requestCert 实际路径 /root/.acme.sh（F1 假警告回归）', async () => {
+    const lines: string[] = [];
+    const runner: Runner = async (cmd, args) => {
+      // 生产机实证场景：acme.sh 在 /root/.acme.sh（requestCert 会用），旧 doctor 探 PATH 报假警告
+      if (cmd === 'sh' && args[1]?.includes('/root/.acme.sh/acme.sh')) return { code: 0, stdout: '', stderr: '' };
+      if (cmd === 'sh') return { code: 1, stdout: '', stderr: '' };
+      return { code: 0, stdout: '', stderr: '' };
+    };
+    const code = await doctor({ runner, log: (line) => lines.push(line), canWrite: () => true });
+    const output = lines.join('\n');
+    expect(code).toBe(0);
+    expect(output).toContain('证书工具可用');
+    expect(output).toContain('/root/.acme.sh/acme.sh');
+    expect(output).not.toContain('未检测到');
+  });
+
+  it('PATH 上的 acme.sh 不算数：只认 requestCert 实际会用的路径（F1 对齐）', async () => {
+    const lines: string[] = [];
+    const runner: Runner = async (cmd) => {
+      if (cmd === 'acme.sh') return { code: 0, stdout: 'acme.sh 3.0', stderr: '' }; // PATH 假绿
+      if (cmd === 'sh') return { code: 1, stdout: '', stderr: '' };
+      return { code: 0, stdout: '', stderr: '' };
+    };
+    const code = await doctor({ runner, log: (line) => lines.push(line), canWrite: () => true });
+    expect(code).toBe(0);
+    expect(lines.join('\n')).toContain('警告'); // requestCert 在该环境会失败，doctor 同口径警告
+  });
+
+  it('写权限检查对齐 resolveNginxPaths：sites 布局补查 sites-enabled（F2 漏检回归）', async () => {
+    const checked: string[] = [];
+    const lines: string[] = [];
+    const code = await doctor({
+      runner: async () => ({ code: 0, stdout: '', stderr: '' }),
+      log: (line) => lines.push(line),
+      canWrite: (path) => {
+        checked.push(path);
+        return true;
+      },
+      exists: (path) => path === '/etc/nginx/sites-available' || path === '/etc/nginx/sites-enabled',
+    });
+    expect(code).toBe(0);
+    expect(checked).toContain('/etc/nginx/sites-available');
+    expect(checked).toContain('/etc/nginx/sites-enabled');
+    expect(lines.join('\n')).toContain('sites-enabled');
+  });
+
+  it('conf.d 布局（生产机复现）：检查 /etc/nginx/conf.d 而非 sites-available（F2）', async () => {
+    const checked: string[] = [];
+    const lines: string[] = [];
+    const code = await doctor({
+      runner: async () => ({ code: 0, stdout: '', stderr: '' }),
+      log: (line) => lines.push(line),
+      canWrite: (path) => {
+        checked.push(path);
+        return true;
+      },
+      exists: (path) => path === '/etc/nginx/conf.d',
+    });
+    expect(code).toBe(0);
+    expect(checked).toEqual(['/etc/nginx/conf.d']);
+    expect(lines.join('\n')).not.toContain('sites-available');
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { mkdtempSync, writeFileSync } from 'fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { resolve } from 'path';
 import { project } from '../../src/cli/commands/project';
@@ -61,6 +61,21 @@ describe('cli/project list', () => {
 
     expect(code).toBe(1);
     expect(err.join('\n')).toContain('配置文件损坏');
+  });
+
+  it('ERROR 列多行折叠为单行（M2-T2 #5）', async () => {
+    // YAML 解析错误信息自带多行上下文，折叠前会把表格行撑成多行
+    const badDir = tmpProject('name: [a');
+    const cfg = emptyConfig([{ name: 'bad', path: badDir, deployDir: 'deploy' }]);
+    const { out, err, log, error } = capture();
+
+    const code = await project(['list'], { log, error, load: () => cfg });
+
+    expect(code).toBe(0);
+    const row = out.find((l) => l.startsWith('bad\t'));
+    expect(row).toBeDefined();
+    expect(row).not.toContain('\n');
+    expect(row).toContain('deploy.yaml');
   });
 });
 
@@ -145,6 +160,41 @@ describe('cli/project remove', () => {
     expect(code).toBe(1);
     expect(err.join('\n')).toContain('ghost');
   });
+
+  it('remove 识别 -h/--help 输出用法退出 0，不把 --help 当名字（F9）', async () => {
+    const saved: AppConfig[] = [];
+    const { out, err, log, error } = capture();
+
+    for (const flag of ['-h', '--help']) {
+      const code = await project(['remove', flag], {
+        log,
+        error,
+        load: () => emptyConfig([{ name: 'deploy-cli-test', path: '/srv/x', deployDir: 'deploy' }]),
+        save: (c) => saved.push(c),
+      });
+      expect(code).toBe(0);
+    }
+    expect(saved).toEqual([]);
+    expect(out.join('\n')).toContain('用法');
+    expect(err).toEqual([]);
+  });
+
+  it('remove 拒绝 - 开头参数（#6 同款处理）', async () => {
+    const saved: AppConfig[] = [];
+    const { err, log, error } = capture();
+
+    for (const arg of ['--force', '-x']) {
+      const code = await project(['remove', arg], {
+        log,
+        error,
+        load: () => emptyConfig(),
+        save: (c) => saved.push(c),
+      });
+      expect(code).toBe(1);
+    }
+    expect(saved).toEqual([]);
+    expect(err.join('\n')).toContain('未知参数');
+  });
 });
 
 describe('cli/project 用法与注册', () => {
@@ -175,5 +225,33 @@ describe('cli/project 用法与注册', () => {
 
     expect(code).toBe(0);
     expect(output).toContain('deploy-cli project');
+  });
+
+  it('--version 输出 package.json 版本号（M2-T2 #13）', async () => {
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    let output = '';
+    let code = -1;
+    try {
+      code = await main(['--version']);
+      output = spy.mock.calls.map((call) => String(call[0])).join('\n');
+    } finally {
+      spy.mockRestore();
+    }
+    const pkg = JSON.parse(readFileSync(resolve(process.cwd(), 'package.json'), 'utf-8')) as { version: string };
+    expect(code).toBe(0);
+    expect(output.trim()).toMatch(/^\d+\.\d+\.\d+/);
+    expect(output.trim()).toBe(pkg.version);
+  });
+
+  it('help 用法含 --version 说明（#13）', async () => {
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    let output = '';
+    try {
+      await main(['help']);
+      output = spy.mock.calls.map((call) => String(call[0])).join('\n');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(output).toContain('--version');
   });
 });

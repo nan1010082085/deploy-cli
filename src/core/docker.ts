@@ -1,4 +1,10 @@
-import { run, stderrSummary, type ExecResult, type Runner } from './exec';
+import { run, execFailureMessage, type ExecResult, type Runner } from './exec';
+
+/** 失败信息统一文案（M2-T2 #2 壳统一）：实现在 core/exec，此处再导出保持既有导入路径 */
+export { execFailureMessage };
+
+/** docker 调用默认超时（F5：docker daemon 挂起不得永久挂死 CLI），与流水线 600s 长步档同口径；--follow 流式豁免 */
+export const DOCKER_TIMEOUT_MS = 600_000;
 
 /** 容器摘要（docker ps 一行） */
 export interface ContainerInfo {
@@ -10,12 +16,15 @@ export interface ContainerInfo {
   ports: string;
 }
 
+/** 逐行回调：stream 为输出流标签（M2-T2 #3：stderr 行可路由 error sink），旧 (l) => void 实现不受影响 */
+export type DockerOnLine = (l: string, stream?: 'stdout' | 'stderr') => void;
+
 export interface DockerApi {
   listContainers(o?: { all?: boolean; name?: string }): Promise<ContainerInfo[]>;
-  logs(idOrName: string, o?: { tail?: number; follow?: boolean; onLine?: (l: string) => void }): Promise<ExecResult>;
-  composeUp(cwd: string, composeFile: string, o?: { build?: boolean; onLine?: (l: string) => void }): Promise<ExecResult>;
-  composeDown(cwd: string, composeFile: string, o?: { onLine?: (l: string) => void }): Promise<ExecResult>;
-  composeBuild(cwd: string, composeFile: string, o?: { onLine?: (l: string) => void }): Promise<ExecResult>;
+  logs(idOrName: string, o?: { tail?: number; follow?: boolean; onLine?: DockerOnLine }): Promise<ExecResult>;
+  composeUp(cwd: string, composeFile: string, o?: { build?: boolean; onLine?: DockerOnLine }): Promise<ExecResult>;
+  composeDown(cwd: string, composeFile: string, o?: { onLine?: DockerOnLine }): Promise<ExecResult>;
+  composeBuild(cwd: string, composeFile: string, o?: { onLine?: DockerOnLine }): Promise<ExecResult>;
   restart(idOrName: string): Promise<ExecResult>;
   stop(idOrName: string): Promise<ExecResult>;
   remove(idOrName: string, o?: { force?: boolean }): Promise<ExecResult>;
@@ -30,15 +39,9 @@ export function logsArgs(idOrName: string, o?: { tail?: number; follow?: boolean
   return args;
 }
 
-/** 失败信息：命令原文 + exit 码 + stderr 摘要（stderrSummary：优先错误行、否则尾部——docker compose 等工具把进度打在 stderr 前部） */
-export function execFailureMessage(cmd: string, args: string[], result: ExecResult): string {
-  const summary = stderrSummary(result.stderr);
-  return `命令失败: ${[cmd, ...args].join(' ')}（exit ${result.code}）${summary ? `: ${summary}` : '（stderr 无输出）'}`;
-}
-
-/** 把 Runner 的 (line, stream) 回调适配为 DockerApi 的 (l) => void */
-function adaptOnLine(onLine?: (l: string) => void): ((line: string, stream: 'stdout' | 'stderr') => void) | undefined {
-  return onLine ? (line) => onLine(line) : undefined;
+/** 把 Runner 的 (line, stream) 回调适配为 DockerApi 的 onLine（M2-T2 #3：stream 标签透传，不再丢弃） */
+function adaptOnLine(onLine?: DockerOnLine): ((line: string, stream: 'stdout' | 'stderr') => void) | undefined {
+  return onLine ? (line, stream) => onLine(line, stream) : undefined;
 }
 
 /** docker ps 一行 json → ContainerInfo；兼容真实 docker 的 ID 大写键与 brief 的 Id */
@@ -62,13 +65,15 @@ function parseContainerLine(line: string): ContainerInfo {
 
 /** 以 shell-out 方式实现的 docker 操作集合 */
 export function createDocker(runner: Runner = run): DockerApi {
+  /** F5 防挂起：docker 调用默认挂 DOCKER_TIMEOUT_MS；调用方显式 timeoutMs 优先 */
+  const withTimeout: Runner = (cmd, args, o = {}) => runner(cmd, args, { ...o, timeoutMs: o.timeoutMs ?? DOCKER_TIMEOUT_MS });
   return {
     async listContainers(o) {
       const args = ['ps'];
       if (o?.all) args.push('-a');
       if (o?.name) args.push('--filter', `name=${o.name}`);
       args.push('--format', '{{json .}}');
-      const result = await runner('docker', args);
+      const result = await withTimeout('docker', args);
       if (result.code !== 0) {
         throw new Error(execFailureMessage('docker', args, result));
       }
@@ -79,36 +84,40 @@ export function createDocker(runner: Runner = run): DockerApi {
     },
 
     async logs(idOrName, o) {
-      return await runner('docker', logsArgs(idOrName, o), { onLine: adaptOnLine(o?.onLine) });
+      // --follow 流式长连不挂超时（F5 明文豁免），其余同 600s 档
+      return await runner('docker', logsArgs(idOrName, o), {
+        onLine: adaptOnLine(o?.onLine),
+        ...(o?.follow ? {} : { timeoutMs: DOCKER_TIMEOUT_MS }),
+      });
     },
 
     async composeUp(cwd, composeFile, o) {
       const args = ['compose', '-f', composeFile, 'up', '-d'];
       if (o?.build) args.push('--build');
-      return await runner('docker', args, { cwd, onLine: adaptOnLine(o?.onLine) });
+      return await withTimeout('docker', args, { cwd, onLine: adaptOnLine(o?.onLine) });
     },
 
     async composeDown(cwd, composeFile, o) {
-      return await runner('docker', ['compose', '-f', composeFile, 'down'], { cwd, onLine: adaptOnLine(o?.onLine) });
+      return await withTimeout('docker', ['compose', '-f', composeFile, 'down'], { cwd, onLine: adaptOnLine(o?.onLine) });
     },
 
     async composeBuild(cwd, composeFile, o) {
-      return await runner('docker', ['compose', '-f', composeFile, 'build'], { cwd, onLine: adaptOnLine(o?.onLine) });
+      return await withTimeout('docker', ['compose', '-f', composeFile, 'build'], { cwd, onLine: adaptOnLine(o?.onLine) });
     },
 
     async restart(idOrName) {
-      return await runner('docker', ['restart', idOrName]);
+      return await withTimeout('docker', ['restart', idOrName]);
     },
 
     async stop(idOrName) {
-      return await runner('docker', ['stop', idOrName]);
+      return await withTimeout('docker', ['stop', idOrName]);
     },
 
     async remove(idOrName, o) {
       const args = ['rm'];
       if (o?.force) args.push('--force');
       args.push(idOrName);
-      return await runner('docker', args);
+      return await withTimeout('docker', args);
     },
   };
 }

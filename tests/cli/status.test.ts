@@ -86,7 +86,7 @@ async function startHttpServer(): Promise<{ url: string; close: () => Promise<vo
 }
 
 describe('cli/status', () => {
-  it('表格列 CONTAINERS/HTTP/NGINX，无参列出全部注册项目', async () => {
+  it('表格列 CONTAINERS/HTTP/NGINX，无参列出全部注册项目；NGINX 列断言精确值（M2-T2 #11）', async () => {
     const { out, err, log, error } = capture();
     const dir = tmpProject(`name: deploy-cli-test
 type: compose
@@ -110,6 +110,7 @@ root: /var/www/deploy-cli-test
         container('deploy-cli-test-proj-deploy-cli-test-1', 'running'),
         container('deploy-cli-test-proj-deploy-cli-test-2', 'exited'),
       ]),
+      nginx: { listSites: async () => ['deploy-cli-test'] },
     });
 
     expect(code).toBe(0);
@@ -120,10 +121,70 @@ root: /var/www/deploy-cli-test
     expect(row1[0]).toBe('deploy-cli-test');
     expect(row1[1]).toBe('1/2 running');
     expect(row1[2]).toBe('-');
-    expect(['✓', '✗', '-']).toContain(row1[3]);
+    expect(row1[3]).toBe('✓'); // 精确断言（#11）：conf 在位
     const row2 = out[2].split('\t');
     expect(row2[0]).toBe('deploy-cli-test-2');
     expect(row2[1]).toBe('无容器');
+    expect(row2[3]).toBe('✗'); // 精确断言（#11）：conf 不在位
+  });
+
+  it('NGINX 判定不可读 → 列显示 -（#11 精确断言：未知态）', async () => {
+    const { out, log, error } = capture();
+    const dir = tmpProject(`name: deploy-cli-test
+type: static
+root: /var/www/deploy-cli-test
+`);
+
+    await status(['deploy-cli-test'], {
+      log,
+      error,
+      load: () => configWith({ name: 'deploy-cli-test', path: dir }),
+      runner: passThroughRunner,
+      docker: fakeDocker([]),
+      nginx: {
+        listSites: async () => {
+          throw new Error('EACCES');
+        },
+      },
+    });
+
+    expect(out[1].split('\t')[3]).toBe('-');
+  });
+
+  it('单项目异常按行降级（M2-T2 #10）：标错行、继续后续项目', async () => {
+    const { out, err, log, error } = capture();
+    const dir = tmpProject(`name: boom
+type: compose
+composeFile: docker-compose.yml
+`);
+    const dir2 = tmpProject(`name: deploy-cli-test
+type: static
+root: /var/www/deploy-cli-test
+`);
+    const docker = fakeDocker([]);
+    docker.listContainers = async (o) => {
+      if (o?.name === 'boom') {
+        throw new Error('命令失败: docker ps --filter name=boom --format {{json .}}（exit 1）: Cannot connect to the Docker daemon');
+      }
+      return [];
+    };
+
+    const code = await status([], {
+      log,
+      error,
+      load: () => configWith({ name: 'boom', path: dir }, { name: 'deploy-cli-test', path: dir2 }),
+      runner: passThroughRunner,
+      docker,
+      nginx: { listSites: async () => [] },
+    });
+
+    expect(code).toBe(0);
+    // boom 行降级标注，后续项目照常输出
+    const boomRow = out.find((l) => l.startsWith('boom\t'));
+    expect(boomRow).toContain('检查失败');
+    expect(out).toContain(`deploy-cli-test\t无容器\t-\t✗`);
+    // 细节走 error sink
+    expect(err.join('\n')).toContain('Cannot connect to the Docker daemon');
   });
 
   it('指定项目：healthUrl 探测成功 → HTTP 列 200', async () => {

@@ -63,7 +63,11 @@ export async function logs(args: string[], options: LogsCliOptions = {}): Promis
   const docker = options.docker ?? createDocker();
   const logOpts = { tail, follow };
   try {
-    const result = await docker.logs(name, { ...logOpts, onLine: (line) => log(line) });
+    // M2-T2 #3：stderr 行路由 error sink，stdout 行进 log
+    const result = await docker.logs(name, {
+      ...logOpts,
+      onLine: (line, stream) => (stream === 'stderr' ? error(line) : log(line)),
+    });
     if (result.code !== 0) {
       error(execFailureMessage('docker', logsArgs(name, logOpts), result));
       return 1;

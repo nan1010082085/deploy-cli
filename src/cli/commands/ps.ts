@@ -1,5 +1,5 @@
 import { createDocker, type DockerApi } from '../../core/docker';
-import { containerBelongsToProject } from '../../core/health';
+import { findProjectContainers } from '../../core/health';
 import { loadConfig } from '../../core/config';
 import type { ProjectConfig } from '../../types';
 
@@ -56,7 +56,6 @@ export async function ps(args: string[], options: PsCliOptions = {}): Promise<nu
 
   const docker = options.docker ?? createDocker();
   try {
-    let nameFilter: string | undefined;
     if (projectName !== undefined) {
       const projects = options.projects ?? (() => loadConfig().projects);
       const project = projects().find((p) => p.name === projectName);
@@ -64,20 +63,21 @@ export async function ps(args: string[], options: PsCliOptions = {}): Promise<nu
         error(`未找到项目: ${projectName}（请检查 ~/.deploy-cli/config.json 的 projects 注册表）`);
         return 1;
       }
-      nameFilter = project.name;
+      // M2-T2 #14：--project 路径与 status/deploy 共用 findProjectContainers（all 可选，口径一致）；
+      // 其内含精确名归属后过滤（docker --filter name= 是子串匹配，`app` 会误伤 `myapp`/`application`）
+      const rows = await findProjectContainers(docker, project.name, { all });
+      log('NAME\tIMAGE\tSTATE\tPORTS');
+      for (const container of rows) {
+        log(`${container.name}\t${container.image}\t${container.state}\t${container.ports}`);
+      }
+      return 0;
     }
 
-    const listOpts: { all?: boolean; name?: string } = {};
+    const listOpts: { all?: boolean } = {};
     if (all) listOpts.all = true;
-    if (nameFilter) listOpts.name = nameFilter;
-
     const containers = await docker.listContainers(listOpts);
-    // 终审 M1：docker --filter name= 是子串匹配（`app` 会误伤 `myapp`/`application`），
-    // 与 status/deploy（containerBelongsToProject/findProjectContainers）同口径做精确名归属后过滤
-    const rows =
-      projectName === undefined ? containers : containers.filter((c) => containerBelongsToProject(c.name, projectName));
     log('NAME\tIMAGE\tSTATE\tPORTS');
-    for (const container of rows) {
+    for (const container of containers) {
       log(`${container.name}\t${container.image}\t${container.state}\t${container.ports}`);
     }
     return 0;

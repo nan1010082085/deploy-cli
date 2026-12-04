@@ -117,6 +117,21 @@ describe('cli/ps', () => {
     expect(record.list).toEqual({ all: true });
   });
 
+  it('--all 与 --project 同用：all/name 同时透传（M2-T2 #14 与 findProjectContainers 口径一致）', async () => {
+    const { docker, record } = makeDocker({
+      listContainers: async () => [
+        { id: 'a1', name: 'my-app-1', image: 'img', state: 'exited', status: 'Exited (0)', ports: '' },
+      ],
+    });
+    const { out, log, error } = capture();
+
+    const code = await ps(['--all', '--project', 'my-app'], { docker, log, error, projects: () => PROJECTS });
+
+    expect(code).toBe(0);
+    expect(record.list).toEqual({ all: true, name: 'my-app' });
+    expect(out).toEqual(['NAME\tIMAGE\tSTATE\tPORTS', 'my-app-1\timg\texited\t']);
+  });
+
   it('ps 失败信息含命令原文与 stderr 摘要', async () => {
     const { docker } = makeDocker({
       listContainers: async () => {
@@ -183,6 +198,23 @@ describe('cli/logs', () => {
     const message = err.join('\n');
     expect(message).toContain('docker logs --tail 5 web');
     expect(message).toContain('No such container: web');
+  });
+
+  it('stream 标签路由：stderr 行进 error sink，stdout 行进 log（M2-T2 #3）', async () => {
+    const { docker } = makeDocker({
+      logs: async (_n, o) => {
+        o?.onLine?.('容器 stdout 行', 'stdout');
+        o?.onLine?.('容器 stderr 行', 'stderr');
+        return { code: 0, stdout: '', stderr: '' };
+      },
+    });
+    const { out, err, log, error } = capture();
+
+    const code = await logs(['web'], { docker, log, error });
+
+    expect(code).toBe(0);
+    expect(out).toEqual(['容器 stdout 行']);
+    expect(err).toEqual(['容器 stderr 行']);
   });
 });
 

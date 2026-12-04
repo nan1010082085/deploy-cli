@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { createDocker, logsArgs, execFailureMessage } from '../../src/core/docker';
+import { createDocker, logsArgs, execFailureMessage, DOCKER_TIMEOUT_MS } from '../../src/core/docker';
+import { execFailureMessage as coreExecFailureMessage } from '../../src/core/exec';
 import type { ExecOptions, ExecResult, Runner } from '../../src/core/exec';
 
 interface Call {
@@ -170,5 +171,45 @@ describe('core/docker', () => {
     });
     expect(message).toContain('line-c line-d line-e');
     expect(message).not.toContain('line-a');
+  });
+
+  it('execFailureMessage 与 core/exec 同一实现（M2-T2 #2 壳统一）', () => {
+    expect(execFailureMessage).toBe(coreExecFailureMessage);
+  });
+
+  it('onLine 透传 stream 标签：stderr 行可路由 error sink（M2-T2 #3）', async () => {
+    const { runner } = fakeRunner((_cmd, _args, opts) => {
+      opts?.onLine?.('out-line', 'stdout');
+      opts?.onLine?.('err-line', 'stderr');
+      return { code: 0, stdout: '', stderr: '' };
+    });
+    const docker = createDocker(runner);
+    const got: Array<[string, string | undefined]> = [];
+
+    await docker.logs('web', { onLine: (line, stream) => got.push([line, stream]) });
+
+    expect(got).toEqual([
+      ['out-line', 'stdout'],
+      ['err-line', 'stderr'],
+    ]);
+  });
+
+  it('docker 调用默认挂 600s 超时，--follow 除外（F5）', async () => {
+    const { runner, calls } = fakeRunner();
+    const docker = createDocker(runner);
+
+    await docker.listContainers();
+    await docker.composeUp('/srv/p', 'docker-compose.yml');
+    await docker.restart('web');
+    await docker.logs('web', { tail: 5 });
+    await docker.logs('web', { follow: true });
+
+    expect(DOCKER_TIMEOUT_MS).toBe(600_000);
+    expect(calls[0].opts?.timeoutMs).toBe(600_000);
+    expect(calls[1].opts?.timeoutMs).toBe(600_000);
+    expect(calls[2].opts?.timeoutMs).toBe(600_000);
+    expect(calls[3].opts?.timeoutMs).toBe(600_000);
+    // --follow 流式长连不挂超时（F5 明文豁免）
+    expect(calls[4].opts?.timeoutMs).toBeUndefined();
   });
 });

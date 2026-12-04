@@ -26,15 +26,20 @@ const USAGE = `用法: deploy-cli deploy <project> [--yes] [--no-nginx]
 
 流水线: update(git pull) → pre 钩子 → build → up → nginx → health → post 钩子（失败即停）
 
+说明:
+  deploy 不支持 --no-ssl（nginx 步按 deploy.yaml 的 nginx.ssl 执行）；如需 HTTP-only，请用 deploy-cli nginx apply <project> --no-ssl
+  static 型不执行 build/up（deploy.build 会被忽略并提示）；如需构建步骤请用 deploy.pre 钩子
+
 示例:
   deploy-cli deploy my-app
   deploy-cli deploy my-app --yes
   deploy-cli deploy my-app --yes --no-nginx`;
 
-/** 流水线事件 → 输出行：start=命令原文/开始、ok=✓、fail=✗+失败信息 */
+/** 流水线事件 → 输出行：start=命令原文/开始、ok=✓、fail=✗+失败信息、warn=⚠+提示（M2-T2 #12） */
 function formatEvent(e: DeployEvent): string {
   if (e.status === 'ok') return `[${e.step}] ✓`;
   if (e.status === 'fail') return `[${e.step}] ✗ ${e.line ?? ''}`;
+  if (e.status === 'warn') return `[${e.step}] ⚠ ${e.line ?? ''}`;
   return `[${e.step}] ${e.line ?? '开始'}`;
 }
 

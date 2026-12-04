@@ -12,12 +12,13 @@ const DEFAULT_CONFIG: AppConfig = {
   projects: [],
 };
 
-/** 读取配置，不存在则创建默认配置；projects 缺 deployDir 时补默认值 'deploy' */
-export function loadConfig(): AppConfig {
+/** 读取配置，不存在则创建默认配置；projects 缺 deployDir 时补默认值 'deploy'。
+ * 首建提示走可注入 log sink（M2-T2 #4），缺省仍打 console.log。 */
+export function loadConfig(log: (line: string) => void = (line) => console.log(line)): AppConfig {
   if (!existsSync(CONFIG_PATH)) {
     mkdirSync(CONFIG_DIR, { recursive: true });
     saveConfig(DEFAULT_CONFIG);
-    console.log(`[config] 已创建默认配置: ${CONFIG_PATH}`);
+    log(`[config] 已创建默认配置: ${CONFIG_PATH}`);
     return { servers: [], tunnels: [], projects: [] };
   }
   const raw = readFileSync(CONFIG_PATH, 'utf-8');

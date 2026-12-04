@@ -40,6 +40,11 @@ export async function project(args: string[], options: ProjectCliOptions = {}): 
     error(USAGE);
     return 1;
   }
+  // F9：子命令级 -h/--help 识别（不得把 --help 当名字）
+  if (rest.includes('-h') || rest.includes('--help')) {
+    log(USAGE);
+    return 0;
+  }
 
   try {
     switch (sub) {
@@ -52,7 +57,9 @@ export async function project(args: string[], options: ProjectCliOptions = {}): 
         const rows = listProjects(load());
         log('NAME\tPATH\tTYPE\tERROR');
         for (const row of rows) {
-          log(`${row.name}\t${row.path}\t${row.config?.type ?? '-'}\t${row.error ?? ''}`);
+          // M2-T2 #5：错误信息（如 YAML 解析失败）常含多行上下文，折叠为单行保持表格形状
+          const errorText = (row.error ?? '').replace(/\s+/g, ' ').trim();
+          log(`${row.name}\t${row.path}\t${row.config?.type ?? '-'}\t${errorText}`);
         }
         return 0;
       }
@@ -71,6 +78,13 @@ export async function project(args: string[], options: ProjectCliOptions = {}): 
         return 0;
       }
       case 'remove': {
+        // M2-T2 #6（同 nginx remove）：拒绝 - 开头参数，不得当名字传进 removeProject
+        const dash = rest.filter((a) => a.startsWith('-'));
+        if (dash.length > 0) {
+          error(`未知参数: ${dash.join(' ')}`);
+          error(USAGE);
+          return 1;
+        }
         const name = rest[0];
         if (name === undefined || rest.length > 1) {
           error('remove 需要且仅需要一个 <name> 参数');

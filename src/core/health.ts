@@ -56,9 +56,19 @@ export function containerBelongsToProject(containerName: string, projectName: st
   return false;
 }
 
-/** 项目容器集合：docker name 过滤（子串）+ 精确名后过滤，含已停止容器 */
-export async function findProjectContainers(docker: DockerApi, projectName: string): Promise<ContainerInfo[]> {
-  const all = await docker.listContainers({ all: true, name: projectName });
+/**
+ * 项目容器集合：docker name 过滤（子串）+ 精确名后过滤。
+ * all 语义可选（M2-T2 #14，与 ps --all 口径一致）：缺省 true=含已停止容器（status/deploy 现口径不变），
+ * false=只查运行中（ps 不带 --all 的口径）。
+ */
+export async function findProjectContainers(
+  docker: DockerApi,
+  projectName: string,
+  opts: { all?: boolean } = {},
+): Promise<ContainerInfo[]> {
+  const listOpts: { all?: boolean; name?: string } = { name: projectName };
+  if (opts.all ?? true) listOpts.all = true;
+  const all = await docker.listContainers(listOpts);
   return all.filter((c) => containerBelongsToProject(c.name, projectName));
 }
 
@@ -70,23 +80,23 @@ export interface ProjectHealth {
 }
 
 /** deploy-cli 管理的站点 conf 是否在位；nginx 目录不可读（未装/无权限）→ undefined（未知） */
-async function probeNginxSite(slug: string, runner: Runner): Promise<boolean | undefined> {
+async function probeNginxSite(slug: string, api: { listSites(): Promise<string[]> }): Promise<boolean | undefined> {
   try {
-    return (await createNginx(runner).listSites()).includes(slug);
+    return (await api.listSites()).includes(slug);
   } catch {
     return undefined;
   }
 }
 
-/** 项目健康聚合：容器状态 + HTTP 探测 + nginx conf 在位 */
+/** 项目健康聚合：容器状态 + HTTP 探测 + nginx conf 在位；nginx 判定可注入（M2-T2 #11 测试接缝，缺省 createNginx） */
 export async function checkProjectHealth(
   project: DeployYaml,
-  opts: { docker?: DockerApi; runner?: Runner },
+  opts: { docker?: DockerApi; runner?: Runner; nginx?: { listSites(): Promise<string[]> } },
 ): Promise<ProjectHealth> {
   const runner = opts.runner ?? run;
   const docker = opts.docker ?? createDocker(runner);
   const containers = await findProjectContainers(docker, project.name);
   const http = project.healthUrl ? await httpProbe(project.healthUrl) : undefined;
-  const nginxPresent = await probeNginxSite(project.name, runner);
+  const nginxPresent = await probeNginxSite(project.name, opts.nginx ?? createNginx(runner));
   return { name: project.name, containers, http, nginxPresent };
 }

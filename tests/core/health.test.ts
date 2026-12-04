@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import {
   checkProjectHealth,
   containerBelongsToProject,
+  findProjectContainers,
   httpProbe,
 } from '../../src/core/health';
 import type { ExecResult, Runner } from '../../src/core/exec';
@@ -176,5 +177,109 @@ describe('core/health checkProjectHealth', () => {
     expect(health.http).toBeUndefined();
     expect(health.containers).toEqual([]);
     expect([true, false, undefined]).toContain(health.nginxPresent);
+  });
+
+  it('nginxPresent 可注入判定（M2-T2 #11：status NGINX 列精确断言的测试接缝）', async () => {
+    const project: DeployYaml = { name: 'deploy-cli-test', type: 'static', root: '/var/www' };
+    const base = { docker: fakeDocker([]), runner: passThroughRunner };
+
+    const hit = await checkProjectHealth(project, {
+      ...base,
+      nginx: { listSites: async () => ['deploy-cli-test'] },
+    });
+    expect(hit.nginxPresent).toBe(true);
+
+    const miss = await checkProjectHealth(project, {
+      ...base,
+      nginx: { listSites: async () => ['other'] },
+    });
+    expect(miss.nginxPresent).toBe(false);
+
+    const unknown = await checkProjectHealth(project, {
+      ...base,
+      nginx: {
+        listSites: async () => {
+          throw new Error('EACCES: nginx 目录不可读');
+        },
+      },
+    });
+    expect(unknown.nginxPresent).toBeUndefined();
+  });
+});
+
+describe('core/health findProjectContainers all 语义（M2-T2 #14）', () => {
+  function recordingDocker(): { docker: DockerApi; calls: Array<{ all?: boolean; name?: string }> } {
+    const calls: Array<{ all?: boolean; name?: string }> = [];
+    const docker: DockerApi = {
+      async listContainers(o) {
+        calls.push({ all: o?.all, name: o?.name });
+        return [];
+      },
+      async logs() {
+        return ok();
+      },
+      async composeUp() {
+        return ok();
+      },
+      async composeDown() {
+        return ok();
+      },
+      async composeBuild() {
+        return ok();
+      },
+      async restart() {
+        return ok();
+      },
+      async stop() {
+        return ok();
+      },
+      async remove() {
+        return ok();
+      },
+    };
+    return { docker, calls };
+  }
+
+  it('缺省含已停止（all:true，行为不变）；显式 all:false 与 ps 口径一致只查运行中', async () => {
+    const { docker, calls } = recordingDocker();
+
+    await findProjectContainers(docker, 'my-app');
+    await findProjectContainers(docker, 'my-app', { all: true });
+    await findProjectContainers(docker, 'my-app', { all: false });
+
+    expect(calls).toEqual([
+      { all: true, name: 'my-app' },
+      { all: true, name: 'my-app' },
+      { all: undefined, name: 'my-app' },
+    ]);
+  });
+
+  it('归属过滤不受 all 影响（精确名后过滤照常）', async () => {
+    const { docker, calls } = recordingDocker();
+    docker.listContainers = async (o) => {
+      calls.push({ all: o?.all, name: o?.name });
+      return [
+        {
+          id: 'a1',
+          name: 'my-app-1',
+          image: 'img',
+          state: 'running',
+          status: 'Up',
+          ports: '',
+        },
+        {
+          id: 'a2',
+          name: 'my-application-1',
+          image: 'img',
+          state: 'running',
+          status: 'Up',
+          ports: '',
+        },
+      ];
+    };
+
+    const containers = await findProjectContainers(docker, 'my-app', { all: false });
+
+    expect(containers.map((c) => c.name)).toEqual(['my-app-1']);
   });
 });

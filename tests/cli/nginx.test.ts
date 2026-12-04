@@ -216,4 +216,55 @@ describe('cli/nginx remove/list', () => {
     expect(err).toEqual([]);
     expect(out).toEqual(['SLUG', 'a', 'b']);
   });
+
+  it('remove 识别 -h/--help 输出用法退出 0，不把 --help 当 slug（F9）', async () => {
+    const { api, removed } = fakeApi();
+    const { out, err, log, error } = capture();
+
+    for (const flag of ['-h', '--help']) {
+      const code = await nginx(['remove', flag], {
+        log,
+        error,
+        load: () => configWith({ name: 'x', path: '/x' }),
+        api,
+      });
+      expect(code).toBe(0);
+    }
+    expect(removed).toEqual([]);
+    expect(out.join('\n')).toContain('用法');
+    expect(err).toEqual([]);
+  });
+
+  it('remove 拒绝 - 开头参数（M2-T2 #6），不把参数当 slug', async () => {
+    const { api, removed } = fakeApi();
+    const { err, log, error } = capture();
+
+    for (const arg of ['--force', '-x', '--']) {
+      const code = await nginx(['remove', arg], {
+        log,
+        error,
+        load: () => configWith({ name: 'x', path: '/x' }),
+        api,
+      });
+      expect(code).toBe(1);
+    }
+    expect(removed).toEqual([]);
+    expect(err.join('\n')).toContain('未知参数');
+  });
+
+  it('apply 识别 -h/--help 输出用法退出 0（F9 子命令一致性）', async () => {
+    const { api } = fakeApi();
+    const { out, err, log, error } = capture();
+
+    const code = await nginx(['apply', '--help'], {
+      log,
+      error,
+      load: () => configWith({ name: 'x', path: '/x' }),
+      api,
+    });
+
+    expect(code).toBe(0);
+    expect(err).toEqual([]);
+    expect(out.join('\n')).toContain('用法');
+  });
 });

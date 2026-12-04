@@ -238,4 +238,48 @@ deploy: { update: none }
     expect(code).toBe(1);
     expect(err.join('\n')).toContain('未找到项目');
   });
+
+  it('static 型 deploy.build 被忽略时输出 warn 提示改用 pre 钩子（M2-T2 #12）', async () => {
+    const { out, log, error } = capture();
+    const dir = tmpProject(`name: deploy-cli-test
+type: static
+root: /var/www/deploy-cli-test
+deploy: { build: npm run build }
+`);
+
+    const code = await deploy(['deploy-cli-test', '--yes'], {
+      log,
+      error,
+      isTTY: false,
+      load: () => configWith({ name: 'deploy-cli-test', path: dir }),
+      runner: fakeRunner().runner,
+      docker: fakeDocker().docker,
+      nginx: fakeNginx().nginx,
+    });
+
+    expect(code).toBe(0);
+    const text = out.join('\n');
+    expect(text).toContain('deploy.build');
+    expect(text).toContain('pre');
+  });
+
+  it('USAGE 注明 deploy 不支持 --no-ssl 与替代用法（F13）', async () => {
+    const { err, log, error } = capture();
+
+    const code = await deploy(['deploy-cli-test', '--no-ssl'], {
+      log,
+      error,
+      isTTY: false,
+      load: () => configWith({ name: 'deploy-cli-test', path: '/tmp/deploy-cli-test-none' }),
+      runner: fakeRunner().runner,
+      docker: fakeDocker().docker,
+      nginx: fakeNginx().nginx,
+    });
+
+    expect(code).toBe(1);
+    const text = err.join('\n');
+    expect(text).toContain('用法');
+    expect(text).toContain('nginx apply');
+    expect(text).toContain('--no-ssl');
+  });
 });

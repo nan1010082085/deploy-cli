@@ -282,6 +282,13 @@ deploy:
     expect(caught).toBeInstanceOf(ProjectConfigError);
     expect((caught as Error).message).toContain('deploy.yaml');
   });
+
+  it('name 非法（非 slug 形状）在 loadProject 即拒（F4 前移校验防部分上线），field==="name"', () => {
+    for (const name of ['MyApp', '-foo', 'a/b', 'a b', 'a.b', '']) {
+      const dir = tmpProject(`name: ${JSON.stringify(name)}\ntype: static\nroot: /var/www\n`);
+      expectProjectError(() => loadProject(dir), 'name');
+    }
+  });
 });
 
 describe('core/project generateCompose', () => {
@@ -319,6 +326,16 @@ describe('core/project generateCompose', () => {
     expect(hasComposeMarker(out)).toBe(true);
     expect(hasComposeMarker('services:\n  handmade: {}\n')).toBe(false);
     expect(hasComposeMarker('')).toBe(false);
+  });
+
+  it('hasComposeMarker 不再信任首行：前 10 行内含 marker 即认（M2-T2 A2）', () => {
+    // marker 被挤到第 3 行（如运维加了头注释）仍认，不再误拒覆盖
+    expect(hasComposeMarker(`# 运维头注释\n# 又一行\n${COMPOSE_MARKER}\nservices: {}\n`)).toBe(true);
+    // 冲突按现语义：带 marker 即认，混杂手工内容不改变判定（覆盖护栏只认 marker）
+    expect(hasComposeMarker(`${COMPOSE_MARKER}\n# 手工混杂内容\nservices:\n  handmade: {}\n`)).toBe(true);
+    // 10 行窗口外的 marker 不认
+    const deep = [...Array(12)].map((_, i) => `line ${i}`).join('\n');
+    expect(hasComposeMarker(`${deep}\n${COMPOSE_MARKER}\n`)).toBe(false);
   });
 });
 
@@ -412,6 +429,32 @@ root: /b
     }
     expect(caught).toBeInstanceOf(Error);
     expect((caught as Error).message).toContain('ghost');
+  });
+
+  it('addProject 核心层 resolve(dir) 归一：非规范路径与规范路径视为同一注册（M2-T2 #9）', () => {
+    const dir = tmpProject(`name: first
+type: image
+image: nginx:alpine
+`);
+    const messy = `${dir}/subdir/..`;
+
+    const cfg1 = addProject(emptyConfig(), messy);
+    expect(cfg1.projects[0]!.path).toBe(resolve(dir));
+    // 改名后再以规范路径重复注册：路径归一后命中「路径已注册」（重名检查先于路径检查，改名以隔离）
+    writeFileSync(resolve(dir, 'deploy.yaml'), `name: second
+type: image
+image: nginx:alpine
+`, 'utf-8');
+    expect(() => addProject(cfg1, dir)).toThrow(/路径已注册/);
+
+    // 反向：先规范后非规范，同样命中
+    const cfg2 = addProject(emptyConfig(), dir);
+    writeFileSync(resolve(dir, 'deploy.yaml'), `name: third
+type: image
+image: nginx:alpine
+`, 'utf-8');
+    expect(() => addProject(cfg2, messy)).toThrow(/路径已注册/);
+    expect(cfg2.projects[0]!.path).toBe(dir);
   });
 });
 

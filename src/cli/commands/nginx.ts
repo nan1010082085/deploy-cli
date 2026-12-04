@@ -45,6 +45,11 @@ export async function nginx(args: string[], options: NginxCliOptions = {}): Prom
     error(USAGE);
     return 1;
   }
+  // F9：子命令级 -h/--help 识别（不得把 --help 当名字/slug）
+  if (rest.includes('-h') || rest.includes('--help')) {
+    log(USAGE);
+    return 0;
+  }
 
   try {
     switch (sub) {
@@ -78,6 +83,13 @@ export async function nginx(args: string[], options: NginxCliOptions = {}): Prom
         return 0;
       }
       case 'remove': {
+        // M2-T2 #6：拒绝 - 开头参数（不得把参数当 slug 传进 removeSite）
+        const dash = rest.filter((a) => a.startsWith('-'));
+        if (dash.length > 0) {
+          error(`未知参数: ${dash.join(' ')}`);
+          error(USAGE);
+          return 1;
+        }
         const name = rest[0];
         if (name === undefined || rest.length > 1) {
           error('remove 需要且仅需要一个 <project> 参数');

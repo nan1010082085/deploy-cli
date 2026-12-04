@@ -76,4 +76,44 @@ describe('core/config', () => {
     expect(expandPath('~/a').startsWith(homedir())).toBe(true);
     expect(expandPath('~/a')).toBe(resolve(homedir(), 'a'));
   });
+
+  it('loadConfig 首建日志可注入 sink，注入后不打裸 console（M2-T2 #4）', async () => {
+    const { loadConfig } = await importConfig();
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    let consoleCalls = -1;
+    try {
+      loadConfig((line) => lines.push(line));
+      consoleCalls = spy.mock.calls.length;
+    } finally {
+      spy.mockRestore();
+    }
+    expect(consoleCalls).toBe(0);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('已创建默认配置');
+  });
+
+  it('loadConfig 缺省 sink 仍走 console.log（#4 缺省不变）', async () => {
+    const { loadConfig } = await importConfig();
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    let seen = '';
+    try {
+      loadConfig();
+      seen = String(spy.mock.calls[0]?.[0] ?? '');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(seen).toContain('已创建默认配置');
+  });
+
+  it('配置字段非数组报「应为数组」而非 TypeError（F11 补测 asArray）', async () => {
+    const { loadConfig, CONFIG_PATH } = await importConfig();
+    mkdirSync(resolve(home, '.deploy-cli'), { recursive: true });
+    writeFileSync(CONFIG_PATH, JSON.stringify({ servers: {}, tunnels: [], projects: [] }), 'utf-8');
+    expect(() => loadConfig()).toThrowError(/servers 应为数组/);
+    writeFileSync(CONFIG_PATH, JSON.stringify({ servers: [], tunnels: 'x', projects: [] }), 'utf-8');
+    expect(() => loadConfig()).toThrowError(/tunnels 应为数组/);
+    writeFileSync(CONFIG_PATH, JSON.stringify({ servers: [], tunnels: [], projects: 5 }), 'utf-8');
+    expect(() => loadConfig()).toThrowError(/projects 应为数组/);
+  });
 });

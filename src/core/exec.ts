@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 
 /** 子进程执行结果（非零退出码不抛异常，通过 code 返回） */
 export interface ExecResult {
@@ -17,16 +17,26 @@ export interface ExecOptions {
 export type Runner = (cmd: string, args: string[], opts?: ExecOptions) => Promise<ExecResult>;
 
 /**
- * stderr 摘要（失败信息用）：优先命中 /error|fatal|failed/i 的行（至多尾 3 条），无命中取尾部 3 行。
- * docker compose / nginx 等工具把进度打在 stderr 前部，取前部会挤掉真错误行（M1-T5 评审修复，R12 同缺陷同修）。
+ * stderr 摘要（失败信息用）：优先命中 /error|fatal|failed|emerg|alert|crit/i 的行（至多尾 3 条），无命中取尾部 3 行。
+ * docker compose / nginx 等工具把进度打在 stderr 前部，取前部会挤掉真错误行（M1-T5 评审修复，R12 同缺陷同修）；
+ * nginx 的 [emerg]/[alert]/[crit] 级别行同为错误行（M2-T2 #1 匹配集补齐）。
  */
 export function stderrSummary(stderr: string): string {
   const lines = stderr
     .trim()
     .split('\n')
     .filter((line) => line.trim() !== '');
-  const errors = lines.filter((line) => /error|fatal|failed/i.test(line));
+  const errors = lines.filter((line) => /error|fatal|failed|emerg|alert|crit/i.test(line));
   return (errors.length > 0 ? errors.slice(-3) : lines.slice(-3)).join(' ');
+}
+
+/**
+ * 失败信息统一文案模板（M2-T2 #2 壳统一）：命令原文 + exit 码 + stderr 摘要（无输出时注明）。
+ * docker.ts（execFailureMessage 复用/再导出）与 nginx.ts（execFailure 包裹 ExecError）共用本模板，R12 同口径。
+ */
+export function execFailureMessage(cmd: string, args: string[], result: ExecResult): string {
+  const summary = stderrSummary(result.stderr);
+  return `命令失败: ${[cmd, ...args].join(' ')}（exit ${result.code}）${summary ? `: ${summary}` : '（stderr 无输出）'}`;
 }
 
 /** 仅 spawn 失败（ENOENT）与超时抛出 */
@@ -42,6 +52,40 @@ export class ExecError extends Error {
 
 /** 超时 SIGTERM 后等待子进程退出的宽限时长，超过则 SIGKILL */
 const KILL_GRACE_MS = 3000;
+
+/** pid 的全部后代进程（ps pid/ppid 祖先链）；ps 不可用时退化为空数组（只杀直接子进程，F8 尽力而为） */
+function descendantPids(pid: number): number[] {
+  let table: string;
+  try {
+    table = execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf-8' });
+  } catch {
+    return [];
+  }
+  const childrenOf = new Map<number, number[]>();
+  for (const line of table.split('\n')) {
+    const [p, pp] = line.trim().split(/\s+/);
+    const child = Number(p);
+    const parent = Number(pp);
+    if (!Number.isInteger(child) || !Number.isInteger(parent)) continue;
+    const list = childrenOf.get(parent);
+    if (list) list.push(child);
+    else childrenOf.set(parent, [child]);
+  }
+  const out: number[] = [];
+  const seen = new Set<number>([pid]);
+  const queue = [pid];
+  while (queue.length > 0) {
+    const current = queue.pop();
+    if (current === undefined) break;
+    for (const child of childrenOf.get(current) ?? []) {
+      if (seen.has(child)) continue;
+      seen.add(child);
+      out.push(child);
+      queue.push(child);
+    }
+  }
+  return out;
+}
 
 /** 按 \n 切行缓冲，结束时补发无结尾换行的残行 */
 function createLineBuffer(
@@ -94,6 +138,24 @@ export async function run(cmd: string, args: string[], opts: ExecOptions = {}): 
     const out = createLineBuffer('stdout', opts.onLine);
     const err = createLineBuffer('stderr', opts.onLine);
 
+    /** 超时终止整个进程树（F8）：bash -c 钩子/构建的孙进程随子进程一并 SIGTERM/SIGKILL，避免孤儿继续跑 */
+    const killTree = (signal: NodeJS.Signals): void => {
+      if (child.pid !== undefined) {
+        for (const pid of descendantPids(child.pid)) {
+          try {
+            process.kill(pid, signal);
+          } catch {
+            // 进程已退出
+          }
+        }
+      }
+      try {
+        child.kill(signal);
+      } catch {
+        // 进程已退出
+      }
+    };
+
     let settled = false;
     let timedOut = false;
     let timeoutNote = '';
@@ -102,8 +164,8 @@ export async function run(cmd: string, args: string[], opts: ExecOptions = {}): 
       ? setTimeout(() => {
           timedOut = true;
           timeoutNote = `timeout: ${cmdLine}\n`;
-          child.kill('SIGTERM');
-          killTimer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS);
+          killTree('SIGTERM');
+          killTimer = setTimeout(() => killTree('SIGKILL'), KILL_GRACE_MS);
         }, opts.timeoutMs)
       : undefined;
 
