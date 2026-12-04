@@ -480,6 +480,16 @@ describe('core/project services 字段形状校验（R14/F10 补实现）', () =
       expect(loadProject(dir).name).toBe('deploy-cli-test');
     }
   });
+
+  it('R15②：service 名带首尾空白拒（field==="services"）——否则 label 全等过滤静默错滤', () => {
+    for (const bad of ['services: [" web"]\n', 'services: ["web "]\n', 'services: ["\\tweb"]\n', 'services: [web, "db\\n"]\n']) {
+      const dir = tmpProject(`name: deploy-cli-test\ntype: compose\n${bad}`);
+      expectProjectError(() => loadProject(dir), 'services');
+    }
+    // 无空白的服务名照常放行（回归钉：收紧不误伤）
+    const okDir = tmpProject('name: deploy-cli-test\ntype: compose\nservices: [web, worker-2]\n');
+    expect(loadProject(okDir).services).toEqual(['web', 'worker-2']);
+  });
 });
 
 describe('core/project generateCompose 归属 label（M2-T3）', () => {

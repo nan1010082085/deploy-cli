@@ -1,4 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
+import { mkdtempSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { resolve } from 'path';
 import { ps } from '../../src/cli/commands/ps';
 import { logs } from '../../src/cli/commands/logs';
 import { main } from '../../src/cli/index';
@@ -130,6 +133,60 @@ describe('cli/ps', () => {
     expect(code).toBe(0);
     expect(record.list).toEqual({ all: true, name: 'my-app' });
     expect(out).toEqual(['NAME\tIMAGE\tSTATE\tPORTS', 'my-app-1\timg\texited\t']);
+  });
+
+  it('R15① services 口径闭合：--project 只列声明服务容器（servicesOf 注入）', async () => {
+    const { docker } = makeDocker({
+      listContainers: async () => [
+        { id: 'a1', name: 'my-app-web-1', image: 'img', state: 'running', status: 'Up', ports: '', labels: { 'com.docker.compose.service': 'web' } },
+        { id: 'a2', name: 'my-app-db-1', image: 'img2', state: 'running', status: 'Up', ports: '', labels: { 'com.docker.compose.service': 'db' } },
+      ],
+    });
+    const { out, log, error } = capture();
+
+    const code = await ps(['--project', 'my-app'], {
+      docker,
+      log,
+      error,
+      projects: () => PROJECTS,
+      servicesOf: () => ['web'],
+    });
+
+    expect(code).toBe(0);
+    expect(out).toEqual(['NAME\tIMAGE\tSTATE\tPORTS', 'my-app-web-1\timg\trunning\t']);
+  });
+
+  it('R15① 默认 services 读取=项目 deploy.yaml；读不到降级不过滤（诊断不因坏配置拒列容器）', async () => {
+    const dir = mkdtempSync(resolve(tmpdir(), 'deploy-cli-test-'));
+    writeFileSync(resolve(dir, 'deploy.yaml'), 'name: my-app\ntype: compose\nservices: [web]\n', 'utf-8');
+    const rows = [
+      { id: 'a1', name: 'my-app-web-1', image: 'img', state: 'running', status: 'Up', ports: '', labels: { 'com.docker.compose.service': 'web' } },
+      { id: 'a2', name: 'my-app-db-1', image: 'img2', state: 'running', status: 'Up', ports: '', labels: { 'com.docker.compose.service': 'db' } },
+    ];
+    const { docker } = makeDocker({ listContainers: async () => rows });
+    const { out, log, error } = capture();
+
+    const code = await ps(['--project', 'my-app'], {
+      docker,
+      log,
+      error,
+      projects: () => [{ name: 'my-app', path: dir, deployDir: 'deploy' }],
+    });
+    expect(code).toBe(0);
+    expect(out).toEqual(['NAME\tIMAGE\tSTATE\tPORTS', 'my-app-web-1\timg\trunning\t']);
+
+    // 项目目录无 deploy.yaml（读不到 services）→ 降级不过滤，照旧列全部归属容器
+    const emptyDir = mkdtempSync(resolve(tmpdir(), 'deploy-cli-test-'));
+    const { docker: dockerAll } = makeDocker({ listContainers: async () => rows });
+    const cap2 = capture();
+    const codeAll = await ps(['--project', 'my-app'], {
+      docker: dockerAll,
+      log: cap2.log,
+      error: cap2.error,
+      projects: () => [{ name: 'my-app', path: emptyDir, deployDir: 'deploy' }],
+    });
+    expect(codeAll).toBe(0);
+    expect(cap2.out).toEqual(['NAME\tIMAGE\tSTATE\tPORTS', 'my-app-web-1\timg\trunning\t', 'my-app-db-1\timg2\trunning\t']);
   });
 
   it('ps 失败信息含命令原文与 stderr 摘要', async () => {

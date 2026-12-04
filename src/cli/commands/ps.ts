@@ -1,6 +1,7 @@
 import { createDocker, type DockerApi } from '../../core/docker';
 import { findProjectContainers } from '../../core/health';
 import { loadConfig } from '../../core/config';
+import { loadProject } from '../../core/project';
 import type { ProjectConfig } from '../../types';
 
 export interface PsCliOptions {
@@ -9,6 +10,18 @@ export interface PsCliOptions {
   error?: (line: string) => void;
   /** 项目注册表（默认读 ~/.deploy-cli/config.json 的 projects） */
   projects?: () => ProjectConfig[];
+  /** R15① services 口径闭合（spec 6.1）：项目声明服务读取（默认读项目 deploy.yaml，可注入测试） */
+  servicesOf?: (project: ProjectConfig) => string[] | undefined;
+}
+
+/** R15①：services 真相源=项目 deploy.yaml（spec 6.1）；读不到/坏配置降级不过滤（ps 是诊断工具，不因坏配置拒列容器） */
+function declaredServices(project: ProjectConfig, options: PsCliOptions): string[] | undefined {
+  if (options.servicesOf) return options.servicesOf(project);
+  try {
+    return loadProject(project.path).services;
+  } catch {
+    return undefined;
+  }
 }
 
 const USAGE = `用法: deploy-cli ps [--all] [--project <项目名>]
@@ -65,7 +78,8 @@ export async function ps(args: string[], options: PsCliOptions = {}): Promise<nu
       }
       // M2-T2 #14：--project 路径与 status/deploy 共用 findProjectContainers（all 可选，口径一致）；
       // 其内含精确名归属后过滤（docker --filter name= 是子串匹配，`app` 会误伤 `myapp`/`application`）
-      const rows = await findProjectContainers(docker, project.name, { all });
+      // R15①：services 同口径过滤（声明服务来自 deploy.yaml，与 status/deploy 一致）
+      const rows = await findProjectContainers(docker, project.name, { all, services: declaredServices(project, options) });
       log('NAME\tIMAGE\tSTATE\tPORTS');
       for (const container of rows) {
         log(`${container.name}\t${container.image}\t${container.state}\t${container.ports}`);

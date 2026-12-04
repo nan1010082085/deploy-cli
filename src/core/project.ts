@@ -76,9 +76,13 @@ function validate(raw: Record<string, unknown>): DeployYaml {
     throw new ProjectConfigError('static 型缺少必填字段: root', 'root');
   }
   // R14/F10：services 是状态面板/部署的容器过滤输入，形状不可靠会静默错滤（字符串会退化成子串匹配）——存在即校验
+  // R15②：服务名带首尾空白同样静默错滤（label 全等匹配永不命中）——拒
   if (raw.services !== undefined && raw.services !== null) {
-    if (!Array.isArray(raw.services) || raw.services.some((s) => typeof s !== 'string' || s.trim() === '')) {
-      throw new ProjectConfigError('services 应为字符串数组（参与部署/状态面板的服务名，如 [web]）', 'services');
+    if (!Array.isArray(raw.services) || raw.services.some((s) => typeof s !== 'string' || s.trim() === '' || s !== s.trim())) {
+      throw new ProjectConfigError(
+        'services 应为字符串数组（参与部署/状态面板的服务名，如 [web]；服务名不能为空、不得带首尾空白）',
+        'services',
+      );
     }
   }
   if (raw.nginx !== undefined && raw.nginx !== null) {

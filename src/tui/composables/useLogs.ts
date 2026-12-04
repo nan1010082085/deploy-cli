@@ -1,0 +1,50 @@
+import { ref, type Ref } from 'vue';
+import type { LogEntry } from '../../types';
+
+/** core 流式输出流标签（与 core/exec 的 onLine 回调口径一致） */
+export type LogStream = 'stdout' | 'stderr';
+
+/** 全局日志条目（响应式列表，单例） */
+const entries = ref<LogEntry[]>([]);
+
+function now(): string {
+  return new Date().toLocaleTimeString('zh-CN', { hour12: false });
+}
+
+export interface UseLogsReturn {
+  /** 全局日志列表（响应式；OutputPanel 的 ViewModel） */
+  readonly logs: Ref<LogEntry[]>;
+  log(level: LogEntry['level'], message: string): void;
+  info(message: string): void;
+  success(message: string): void;
+  warn(message: string): void;
+  error(message: string): void;
+  /**
+   * core 流式行 sink（M2-T2 #3 的 sink 归宿）：stderr 行走 error 级、stdout 行走 info 级。
+   * 供 composables→core 的 onLine 回调直接接入（`onLine: pushLine`）。
+   */
+  pushLine(line: string, stream?: LogStream): void;
+  clear(): void;
+}
+
+/**
+ * 全局日志 store（单例）：core 事件 → 响应式列表，供 OutputPanel 渲染。
+ * 同一 App 内多处 useLogs() 拿到同一份列表。
+ */
+export function useLogs(): UseLogsReturn {
+  const log = (level: LogEntry['level'], message: string): void => {
+    entries.value.push({ time: now(), level, message });
+  };
+  return {
+    logs: entries,
+    log,
+    info: (message) => log('info', message),
+    success: (message) => log('success', message),
+    warn: (message) => log('warn', message),
+    error: (message) => log('error', message),
+    pushLine: (line, stream = 'stdout') => log(stream === 'stderr' ? 'error' : 'info', line),
+    clear: () => {
+      entries.value = [];
+    },
+  };
+}

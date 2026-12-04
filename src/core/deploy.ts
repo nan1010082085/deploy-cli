@@ -174,7 +174,8 @@ export async function runDeploy(project: DeployYaml, opts: DeployOptions): Promi
         }
       }
       if (project.type !== 'static') {
-        const containers = await findProjectContainers(docker, project.name);
+        // R15①：services 口径闭合（spec 6.1 全语义）——部署 health 判定与 status 面板同口径，只看声明服务（缺省=全部）
+        const containers = await findProjectContainers(docker, project.name, { services: project.services });
         if (!containers.some((c) => c.state === 'running')) {
           throw new Error(`无运行中容器: ${project.name}（docker ps 未见 running 状态容器）`);
         }

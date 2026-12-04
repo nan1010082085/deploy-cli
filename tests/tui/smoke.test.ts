@@ -1,0 +1,114 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import { PassThrough } from 'node:stream';
+import { createApp, renderToString, type TuiInputEvent } from '@vue-tui/runtime';
+import { createTestHostBridge } from '@vue-tui/runtime/internal/testing';
+import App from '../../src/tui/App.vue';
+import { useLogs } from '../../src/tui/composables/useLogs';
+import { dispatchKey, PANEL_IDS } from '../../src/tui/composables/useKeymap';
+
+/** 构造 key 事件（TuiKeyModifiers 全字段） */
+function keyEvent(characterOrName: { character: string } | { name: string }): TuiInputEvent {
+  const mods = { shift: false, alt: false, ctrl: false, meta: false, super: false, hyper: false };
+  return { type: 'key', key: { ...mods, ...characterOrName } } as TuiInputEvent;
+}
+
+describe('tui/useLogs 全局日志 store（Task 2 #3 sink 归宿）', () => {
+  beforeEach(() => {
+    useLogs().clear();
+  });
+
+  it('pushLine 按 stream 分级：stderr→error 级、stdout→info 级', () => {
+    const { pushLine, logs } = useLogs();
+    pushLine('正常输出行', 'stdout');
+    pushLine('错误输出行', 'stderr');
+    pushLine('缺省当 stdout');
+
+    expect(logs.value.map((l) => [l.level, l.message])).toEqual([
+      ['info', '正常输出行'],
+      ['error', '错误输出行'],
+      ['info', '缺省当 stdout'],
+    ]);
+  });
+
+  it('log/info/success/warn/error 落对应级别；time 为 HH:mm:ss；useLogs() 全局同实例', () => {
+    const a = useLogs();
+    const b = useLogs();
+    a.info('i');
+    a.success('s');
+    a.warn('w');
+    a.error('e');
+
+    expect(b.logs.value.map((l) => l.level)).toEqual(['info', 'success', 'warn', 'error']);
+    for (const entry of b.logs.value) {
+      expect(entry.time).toMatch(/^\d{2}:\d{2}:\d{2}$/);
+    }
+    b.clear();
+    expect(a.logs.value).toEqual([]);
+  });
+});
+
+describe('tui/useKeymap 键位路由', () => {
+  it('1-6 按 PANEL_IDS 顺序切面板', () => {
+    for (let i = 0; i < PANEL_IDS.length; i++) {
+      expect(dispatchKey({ type: 'text', text: String(i + 1) })).toEqual({ kind: 'panel', panel: PANEL_IDS[i] });
+    }
+  });
+
+  it('q→quit、?→help', () => {
+    expect(dispatchKey({ type: 'text', text: 'q' })).toEqual({ kind: 'quit' });
+    expect(dispatchKey({ type: 'text', text: '?' })).toEqual({ kind: 'help' });
+  });
+
+  it('无关字符/多字符文本/命名键（enter/escape/up）→ null 不分发', () => {
+    expect(dispatchKey({ type: 'text', text: 'x' })).toBeNull();
+    expect(dispatchKey({ type: 'text', text: '12' })).toBeNull();
+    expect(dispatchKey(keyEvent({ name: 'enter' }))).toBeNull();
+    expect(dispatchKey(keyEvent({ name: 'escape' }))).toBeNull();
+    expect(dispatchKey(keyEvent({ name: 'up' }))).toBeNull();
+    expect(dispatchKey({ type: 'paste', text: 'q' })).toBeNull();
+  });
+
+  it('key 事件形状（character/name）同样可路由', () => {
+    expect(dispatchKey(keyEvent({ character: '3' }))).toEqual({ kind: 'panel', panel: PANEL_IDS[2] });
+    expect(dispatchKey(keyEvent({ character: 'q' }))).toEqual({ kind: 'quit' });
+    expect(dispatchKey(keyEvent({ name: '2' }))).toEqual({ kind: 'panel', panel: PANEL_IDS[1] });
+  });
+});
+
+describe('tui App 渲染冒烟（renderToString）', () => {
+  it('输出含面板骨架：标题/面板头/占位/footer 键位提示', () => {
+    const out = renderToString(App, { width: 120 });
+    expect(out).toContain('Deploy CLI');
+    // 默认面板=Projects（骨架占位 header）
+    expect(out).toContain('1. Projects 项目');
+    expect(out).toContain('骨架占位');
+    // footer 键位提示
+    expect(out).toContain('1-6 切换面板');
+    expect(out).toContain('q 退出');
+  });
+});
+
+describe('tui App 键位交互冒烟（test host bridge）', () => {
+  it('2 切 Containers、? 开关帮助、q 干净退出', async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    let frame = '';
+    const bridge = createTestHostBridge({ onFrame: (f) => (frame = f.dynamic) });
+    const app = createApp(App);
+    bridge.mount(app, { stdin, stdout, color: false });
+    await app.waitUntilRenderFlush();
+    expect(frame).toContain('1. Projects 项目');
+
+    await bridge.writeInput('2');
+    expect(frame).toContain('2. Containers 容器');
+    expect(frame).not.toContain('1. Projects 项目');
+
+    await bridge.writeInput('?');
+    expect(frame).toContain('快捷键帮助');
+    await bridge.writeInput('?');
+    expect(frame).not.toContain('快捷键帮助');
+
+    await bridge.writeInput('q');
+    await app.waitUntilExit(); // exit() 无 error → resolve；带 error 会 reject 令本用例失败
+  });
+});

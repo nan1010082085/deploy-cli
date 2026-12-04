@@ -685,3 +685,67 @@ describe('core/deploy 步骤超时（终审 M1 防挂起）', () => {
     }
   });
 });
+
+describe('core/deploy R15① services 口径闭合（spec 6.1 全语义）', () => {
+  it('health 步容器判定只看声明服务：非声明服务的 running 不算数；缺省不滤（回归钉）', async () => {
+    const webExited: ContainerInfo = {
+      ...runningContainer('deploy-cli-test-web-1'),
+      state: 'exited',
+      status: 'Exited (0) 1 minute ago',
+      labels: { 'com.docker.compose.service': 'web' },
+    };
+    const dbRunning: ContainerInfo = {
+      ...runningContainer('deploy-cli-test-db-1'),
+      labels: { 'com.docker.compose.service': 'db' },
+    };
+    const project: DeployYaml = {
+      ...COMPOSE_PROJECT,
+      deploy: { update: 'none' },
+      healthUrl: undefined,
+      services: ['web'],
+    };
+
+    // 口径差：db 在跑、声明的 web 已停——旧口径（不传 services）会放行，声明服务口径必须判失败
+    const { docker } = fakeDocker({ containers: [dbRunning, webExited] });
+    const failed = await runDeploy(project, {
+      cwd: tmpDir(),
+      onEvent: collectEvents().onEvent,
+      runner: fakeRunner().runner,
+      docker,
+      nginx: fakeNginx().nginx,
+      applyNginx: false,
+    });
+    expect(failed).toEqual({ ok: false, failedStep: 'health' });
+
+    // 回归钉：不声明 services 时同样容器放行（缺省=全部，与 R14 口径一致）
+    const { docker: dockerAll } = fakeDocker({ containers: [dbRunning, webExited] });
+    const okAll = await runDeploy(
+      { ...project, services: undefined },
+      {
+        cwd: tmpDir(),
+        onEvent: collectEvents().onEvent,
+        runner: fakeRunner().runner,
+        docker: dockerAll,
+        nginx: fakeNginx().nginx,
+        applyNginx: false,
+      },
+    );
+    expect(okAll).toEqual({ ok: true });
+
+    // 声明服务在跑即过：web running、db stopped 同样放行（只看声明服务）
+    const webRunning: ContainerInfo = {
+      ...runningContainer('deploy-cli-test-web-1'),
+      labels: { 'com.docker.compose.service': 'web' },
+    };
+    const { docker: dockerWeb } = fakeDocker({ containers: [webRunning, webExited] });
+    const okWeb = await runDeploy(project, {
+      cwd: tmpDir(),
+      onEvent: collectEvents().onEvent,
+      runner: fakeRunner().runner,
+      docker: dockerWeb,
+      nginx: fakeNginx().nginx,
+      applyNginx: false,
+    });
+    expect(okWeb).toEqual({ ok: true });
+  });
+});
