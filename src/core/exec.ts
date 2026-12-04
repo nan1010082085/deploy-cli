@@ -16,6 +16,19 @@ export interface ExecOptions {
 
 export type Runner = (cmd: string, args: string[], opts?: ExecOptions) => Promise<ExecResult>;
 
+/**
+ * stderr 摘要（失败信息用）：优先命中 /error|fatal|failed/i 的行（至多尾 3 条），无命中取尾部 3 行。
+ * docker compose / nginx 等工具把进度打在 stderr 前部，取前部会挤掉真错误行（M1-T5 评审修复，R12 同缺陷同修）。
+ */
+export function stderrSummary(stderr: string): string {
+  const lines = stderr
+    .trim()
+    .split('\n')
+    .filter((line) => line.trim() !== '');
+  const errors = lines.filter((line) => /error|fatal|failed/i.test(line));
+  return (errors.length > 0 ? errors.slice(-3) : lines.slice(-3)).join(' ');
+}
+
 /** 仅 spawn 失败（ENOENT）与超时抛出 */
 export class ExecError extends Error {
   readonly result: ExecResult;

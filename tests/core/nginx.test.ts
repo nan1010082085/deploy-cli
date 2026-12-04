@@ -127,6 +127,36 @@ describe('core/nginx applySite', () => {
     expect(readdirSync(sitesAvailable).sort()).toEqual(['deploy-cli-x.conf']);
   });
 
+  it('失败信息 stderr 摘要优先错误行：进度行不挤掉尾部真错误（R12 同缺陷同修）', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    const { runner } = fakeRunner((_cmd, args) => {
+      if (args[0] === '-t') {
+        return {
+          code: 1,
+          stdout: '',
+          stderr: [
+            'checking upstream availability',
+            'waiting for workers to settle',
+            'reloading listeners',
+            'draining connections',
+            'nginx: [emerg] bind() to 127.0.0.1:18080 failed (98: Address already in use)',
+          ].join('\n'),
+        };
+      }
+      return { code: 0, stdout: '', stderr: '' };
+    });
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled });
+
+    let message = '';
+    try {
+      await nginx.applySite(STATIC_SPEC);
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toContain('Address already in use');
+    expect(message).not.toContain('checking upstream availability');
+  });
+
   it('nginx -t 失败时回滚：新建站点文件被删除、软链移除、未调用 reload', async () => {
     const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
     const { runner, calls } = fakeRunner((_cmd, args) => {

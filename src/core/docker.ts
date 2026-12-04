@@ -1,4 +1,4 @@
-import { run, type ExecResult, type Runner } from './exec';
+import { run, stderrSummary, type ExecResult, type Runner } from './exec';
 
 /** 容器摘要（docker ps 一行） */
 export interface ContainerInfo {
@@ -30,14 +30,9 @@ export function logsArgs(idOrName: string, o?: { tail?: number; follow?: boolean
   return args;
 }
 
-/** 失败信息：命令原文 + exit 码 + stderr 摘要（优先 error/fatal/failed 行，无则取尾部 3 行——docker compose 等工具把进度打在 stderr 前部，取前 3 行会挤掉真错误） */
+/** 失败信息：命令原文 + exit 码 + stderr 摘要（stderrSummary：优先错误行、否则尾部——docker compose 等工具把进度打在 stderr 前部） */
 export function execFailureMessage(cmd: string, args: string[], result: ExecResult): string {
-  const lines = result.stderr
-    .trim()
-    .split('\n')
-    .filter((line) => line.trim() !== '');
-  const errors = lines.filter((line) => /error|fatal|failed/i.test(line));
-  const summary = (errors.length > 0 ? errors.slice(-3) : lines.slice(-3)).join(' ');
+  const summary = stderrSummary(result.stderr);
   return `命令失败: ${[cmd, ...args].join(' ')}（exit ${result.code}）${summary ? `: ${summary}` : '（stderr 无输出）'}`;
 }
 

@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { run, ExecError, type ExecResult, type Runner } from './exec';
+import { run, stderrSummary, ExecError, type ExecResult, type Runner } from './exec';
 
 export interface NginxSiteSpec {
   slug: string;                    // 必须 /^[a-z0-9-]+$/（不含路径字符）
@@ -93,14 +93,9 @@ function validateAbsPath(field: string, value: string): void {
   }
 }
 
-/** 失败信息：命令原文 + exit 码 + stderr 摘要（包裹为 ExecError，附完整结果） */
+/** 失败信息：命令原文 + exit 码 + stderr 摘要（stderrSummary：优先错误行、否则尾部，R12 与 docker.ts 同口径；包裹为 ExecError，附完整结果） */
 function execFailure(cmd: string, args: string[], result: ExecResult, note?: string): ExecError {
-  const summary = result.stderr
-    .trim()
-    .split('\n')
-    .filter((line) => line.trim() !== '')
-    .slice(0, 3)
-    .join(' ');
+  const summary = stderrSummary(result.stderr);
   const message = `${note ? `${note}: ` : ''}命令失败: ${[cmd, ...args].join(' ')}（exit ${result.code}）${
     summary ? `: ${summary}` : '（stderr 无输出）'
   }`;
