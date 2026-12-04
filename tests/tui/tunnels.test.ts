@@ -290,7 +290,7 @@ describe('tui/TunnelsPanel', () => {
     expect(frame()).toContain('~/.deploy-cli/config.json');
   });
 
-  it('动作事件出口（旧 TunnelPanel 语义）：j/k 移动选中，s/x 按选中行发 start/stop，a 发 startAll', async () => {
+  it('动作事件出口（旧 TunnelPanel 语义 + R21 确认闸）：j/k 移动，s/a 直执行，x 经确认才发 stop', async () => {
     const started: string[] = [];
     const stopped: string[] = [];
     let startAll = 0;
@@ -301,16 +301,47 @@ describe('tui/TunnelsPanel', () => {
       onStartAll: () => startAll++,
     });
 
-    await write('s'); // 选中第 1 行（web）
+    await write('s'); // 选中第 1 行（web）；start 类直接执行（R21）
     await write('j');
     await write('s'); // 第 2 行（db）
-    await write('x'); // 第 2 行（db）
+    await write('x'); // 第 2 行（db）→ 确认弹窗
+    await write('y');
     await write('j');
-    await write('x'); // 第 3 行（bad）
+    await write('x'); // 第 3 行（bad）→ 确认弹窗
+    await write('y');
     await write('a');
 
     expect(started).toEqual(['web', 'db']);
     expect(stopped).toEqual(['db', 'bad']);
+    expect(startAll).toBe(1);
+  });
+
+  it('R21 锚：x 停止走 ConfirmModal——n/Esc 取消不发 stop、弹窗期 j 不漂移；s/a 无确认直执行', async () => {
+    const started: string[] = [];
+    const stopped: string[] = [];
+    let startAll = 0;
+    const { write, frame } = await mountWithProps(TunnelsPanel, {
+      rows: ROWS,
+      onStart: (name: string) => started.push(name),
+      onStop: (name: string) => stopped.push(name),
+      onStartAll: () => startAll++,
+    });
+
+    await write('x'); // 弹确认（选中第 1 行 web）
+    expect(frame()).toContain('确认停止隧道 web');
+    expect(frame()).toContain('将中断在用连接');
+    await write('j'); // 弹窗期 j 不改选中
+    await write('n'); // 取消
+    expect(stopped).toEqual([]);
+
+    await write('x'); // 重开确认：目标仍是 web（未漂移）
+    expect(frame()).toContain('确认停止隧道 web');
+    await write('y');
+    expect(stopped).toEqual(['web']);
+
+    await write('s'); // start 类无确认直执行
+    expect(started).toEqual(['web']);
+    await write('a');
     expect(startAll).toBe(1);
   });
 

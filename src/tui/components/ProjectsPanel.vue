@@ -17,6 +17,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** 项目动作出口：部署（T6 接线执行面） */
   deploy: [name: string];
+  /** 项目动作出口：脚本浮层（R20：spec §6.5 脚本执行并入项目动作） */
+  scripts: [name: string];
   /** 创建向导入口（spec 6.4；T6） */
   create: [];
   refresh: [];
@@ -37,6 +39,7 @@ useInput((event) => {
   if (name === 'j' || name === 'down') sel.value = Math.min(sel.value + 1, props.rows.length - 1);
   else if (name === 'k' || name === 'up') sel.value = Math.max(sel.value - 1, 0);
   else if (name === 'd') emit('deploy', props.rows[sel.value]!.name);
+  else if (name === 'r') emit('scripts', props.rows[sel.value]!.name); // R20 项目动作：脚本浮层
   else if (name === 'f') emit('refresh');
 });
 </script>
@@ -63,6 +66,6 @@ useInput((event) => {
       <Box :flexGrow="1"><Text wrap="truncate" color="red">{{ row.error ?? '' }}</Text></Box>
     </Box>
 
-    <Text dimColor>j/k 选择 · n 新建（创建向导） · d 部署 · f 刷新</Text>
+    <Text dimColor>j/k 选择 · n 新建（创建向导） · d 部署 · r 脚本 · f 刷新</Text>
   </Box>
 </template>

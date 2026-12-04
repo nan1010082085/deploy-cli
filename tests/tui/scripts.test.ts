@@ -136,59 +136,77 @@ describe('tui/useScripts 脚本扫描/执行（v0.1.0 useDeploy 等价迁移）'
     scan();
     expect(rows.value).toEqual([]);
   });
+
+  it('scan(name) 按项目扫描（R20 浮层=项目动作，只扫选中项目 deploy/）', () => {
+    const projA = tmpProjectWith({ 'a.sh': 'echo a' });
+    const projB = tmpProjectWith({ 'b.sh': 'echo b', 'c.sh': 'echo c' });
+    const { rows, scan } = useScripts({ load: () => configWith(projA, { ...projB, name: 'proj-b' }) });
+
+    scan('proj-b');
+
+    expect(rows.value.map((s) => `${s.project}/${s.name}`)).toEqual(['proj-b/b.sh', 'proj-b/c.sh']);
+    expect(useLogs().logs.value.map((l) => l.message)).toContain('扫描完成: 1 个项目, 2 个脚本');
+  });
 });
 
-// ---------- ScriptsPanel（旧 DeployPanel j/k/Enter/p 语义迁移） ----------
+// ---------- ScriptsPanel（R20：Projects 动作浮层；旧 DeployPanel j/k/Enter/p 能力迁移） ----------
 
-describe('tui/ScriptsPanel', () => {
+describe('tui/ScriptsPanel（R20 浮层）', () => {
   const ROWS: DeployScript[] = [
     { project: 'proj-a', name: 'deploy.sh', path: '/srv/proj-a/deploy/deploy.sh', lastResult: 'success' },
     { project: 'proj-b', name: 'docs.sh', path: '/srv/proj-b/deploy/docs.sh', lastResult: 'fail' },
     { project: 'proj-c', name: 'clean.sh', path: '/srv/proj-c/deploy/clean.sh' },
   ];
 
-  it('渲染字段：project/name、结果标记（✓/✗）、running 指示', async () => {
-    const { frame } = await mountWithProps(ScriptsPanel, { rows: ROWS, running: 'proj-c/clean.sh' });
+  it('渲染字段：标题带项目名、project/name、结果标记（✓/✗）、running 指示', async () => {
+    const { frame } = await mountWithProps(ScriptsPanel, {
+      project: 'proj-a',
+      rows: ROWS,
+      running: 'proj-c/clean.sh',
+    });
     const out = frame();
 
+    expect(out).toContain('Scripts 脚本');
+    expect(out).toContain('proj-a'); // 标题带项目（项目动作浮层）
     expect(out).toContain('proj-a/deploy.sh');
     expect(out).toContain('proj-b/docs.sh');
     expect(out).toContain('proj-c/clean.sh');
     expect(out).toContain('✓');
     expect(out).toContain('✗');
     expect(out).toContain('running...');
+    expect(out).toContain('Esc 返回');
   });
 
   it('空列表显示（暂无部署脚本）', async () => {
-    const { frame } = await mountWithProps(ScriptsPanel, { rows: [], running: null });
+    const { frame } = await mountWithProps(ScriptsPanel, { project: 'proj-a', rows: [], running: null });
     expect(frame()).toContain('暂无部署脚本');
   });
 
-  it('动作事件出口（旧 DeployPanel 语义）：j/k 移动选中、Enter 发 run 空参、f 发 refresh', async () => {
+  it('R21 锚：Enter 执行走 ConfirmModal——y 确认才发 run（空参）、n 取消不发、弹窗期 j 不漂移', async () => {
     const runs: [string, string[]][] = [];
-    let refreshed = 0;
-    const { write } = await mountWithProps(ScriptsPanel, {
+    const { write, frame } = await mountWithProps(ScriptsPanel, {
+      project: 'proj-a',
       rows: ROWS,
       running: null,
       onRun: (script: DeployScript, args: string[]) => runs.push([script.name, args]),
-      onRefresh: () => refreshed++,
     });
 
-    await write('\r'); // enter → 选中第 1 行
-    await write('j');
-    await write('\r'); // 第 2 行
-    await write('f');
+    await write('\r'); // enter → 确认弹窗（选中第 1 行）
+    expect(frame()).toContain('确认执行脚本 proj-a/deploy.sh');
+    await write('j'); // 弹窗期 j 不改选中
+    await write('n'); // 取消
+    expect(runs).toEqual([]);
 
-    expect(runs).toEqual([
-      ['deploy.sh', []],
-      ['docs.sh', []],
-    ]);
-    expect(refreshed).toBe(1);
+    await write('\r'); // 重开确认：目标仍是第 1 行（未漂移）
+    expect(frame()).toContain('确认执行脚本 proj-a/deploy.sh');
+    await write('y');
+    expect(runs).toEqual([['deploy.sh', []]]);
   });
 
-  it('p 传参执行（旧 InputModal 语义）：开参数弹窗、输入参数、Enter 发 run 带参', async () => {
+  it('p 传参执行（旧 InputModal 语义）：参数弹窗输入 → 确认弹窗（含参数）→ y 发 run 带参', async () => {
     const runs: [string, string[]][] = [];
     const { write, frame } = await mountWithProps(ScriptsPanel, {
+      project: 'proj-a',
       rows: ROWS,
       running: null,
       onRun: (script: DeployScript, args: string[]) => runs.push([script.name, args]),
@@ -201,29 +219,56 @@ describe('tui/ScriptsPanel', () => {
     await write('a');
     await write(' ');
     await write('b');
-    await write('\r');
+    await write('\r'); // 参数弹窗 Enter → 进确认弹窗
 
+    expect(frame()).toContain('确认执行脚本 proj-a/deploy.sh');
+    expect(frame()).toContain('（参数: a b）');
+    expect(runs).toEqual([]); // 确认前不执行
+    await write('y');
     expect(runs).toEqual([['deploy.sh', ['a', 'b']]]);
-    expect(frame()).not.toContain('执行: proj-a/deploy.sh'); // 弹窗已关
   });
 
-  it('p 弹窗 Esc 取消不执行；弹窗期间 j/k/Enter 不触达列表', async () => {
+  it('Esc 关闭浮层（emit close）；参数弹窗 Esc 只取消参数、确认弹窗 Esc 只取消确认', async () => {
     const runs: [string, string[]][] = [];
-    const { write, frame } = await mountWithProps(ScriptsPanel, {
+    let closed = 0;
+    const { write } = await mountWithProps(ScriptsPanel, {
+      project: 'proj-a',
       rows: ROWS,
       running: null,
       onRun: (script: DeployScript, args: string[]) => runs.push([script.name, args]),
+      onClose: () => closed++,
     });
 
-    await write('j'); // 选中第 2 行
     await write('p');
-    await write('j'); // 弹窗期间：不应改选中
-    await write('\x1b'); // esc 取消
+    await write('\x1b'); // 取消参数弹窗，浮层仍在
+    expect(closed).toBe(0);
 
+    await write('\r');
+    await write('\x1b'); // 取消确认弹窗，浮层仍在
+    expect(closed).toBe(0);
     expect(runs).toEqual([]);
-    expect(frame()).not.toContain('执行:');
 
-    await write('\r'); // 取消后 Enter 作用于仍是第 2 行
+    await write('\x1b'); // 无弹窗时 Esc = 关闭浮层
+    expect(closed).toBe(1);
+  });
+
+  it('j/k 移动选中、f 发 refresh', async () => {
+    const runs: [string, string[]][] = [];
+    let refreshed = 0;
+    const { write } = await mountWithProps(ScriptsPanel, {
+      project: 'proj-a',
+      rows: ROWS,
+      running: null,
+      onRun: (script: DeployScript, args: string[]) => runs.push([script.name, args]),
+      onRefresh: () => refreshed++,
+    });
+
+    await write('j');
+    await write('\r');
+    await write('y'); // 确认执行第 2 行
+    await write('f');
+
     expect(runs).toEqual([['docs.sh', []]]);
+    expect(refreshed).toBe(1);
   });
 });

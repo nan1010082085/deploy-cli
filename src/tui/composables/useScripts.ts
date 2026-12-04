@@ -12,13 +12,13 @@ export interface UseScriptsOpts {
 }
 
 export interface UseScriptsReturn {
-  /** 脚本行（ScriptsPanel 的 ViewModel；lastRun/lastResult 就地回写） */
+  /** 脚本行（ScriptsPanel 浮层的 ViewModel；lastRun/lastResult 就地回写） */
   readonly rows: Ref<DeployScript[]>;
   /** 运行中脚本 key（project/name）；null=空闲（同一时刻仅一个脚本——v0.1.0 等价） */
   readonly running: Ref<string | null>;
-  /** 扫描全部项目 deploy/ 目录（旧 r 重扫语义） */
-  scan(): void;
-  /** 执行脚本（旧 Enter 空参 / p 传参）；Promise 在脚本进程退出时落定 */
+  /** 扫描 deploy/ 目录：带 name=只扫该项目（R20 浮层=项目动作）；缺省=全部项目（旧能力保留） */
+  scan(name?: string): void;
+  /** 执行脚本（旧 Enter 空参 / p 传参，R21 确认后到达）；Promise 在脚本进程退出时落定 */
   run(script: DeployScript, args?: string[]): Promise<void>;
 }
 
@@ -32,13 +32,14 @@ export function useScripts(opts: UseScriptsOpts = {}): UseScriptsReturn {
   const rows = ref<DeployScript[]>([]);
   const running = ref<string | null>(null);
 
-  function scan(): void {
+  function scan(name?: string): void {
+    const projects = name === undefined ? config.projects : config.projects.filter((p) => p.name === name);
     const all: DeployScript[] = [];
-    for (const project of config.projects) {
+    for (const project of projects) {
       all.push(...discoverScripts(project));
     }
     rows.value = all;
-    info(`扫描完成: ${config.projects.length} 个项目, ${all.length} 个脚本`);
+    info(`扫描完成: ${projects.length} 个项目, ${all.length} 个脚本`);
   }
 
   function run(script: DeployScript, args: string[] = []): Promise<void> {

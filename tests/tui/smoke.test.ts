@@ -1,13 +1,24 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { PassThrough } from 'node:stream';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
 import { createApp, renderToString, type TuiInputEvent } from '@vue-tui/runtime';
 import { createTestHostBridge } from '@vue-tui/runtime/internal/testing';
 // ---- Task 5 起 App 装配 useProjects/useContainers：core 依赖全 mock，杜绝真实 config 读取与 docker spawn ----
 const mockDocker = vi.hoisted(() => ({
   removeCalls: [] as [string, { force?: boolean } | undefined][],
 }));
+// T7 R20 起 config mock 可变（脚本浮层锚需要带项目的注册表；用例自行复位）
+const mockConfig = vi.hoisted(() => ({
+  current: {
+    servers: [],
+    tunnels: [],
+    projects: [] as { name: string; path: string; deployDir: string }[],
+  },
+}));
 vi.mock('../../src/core/config', () => ({
-  loadConfig: () => ({ servers: [], tunnels: [], projects: [] }),
+  loadConfig: () => mockConfig.current,
   saveConfig: () => {},
   // T6 起 App 装配 useDeployRun（expandPath 归一项目路径），mock 面补出防真实解析
   expandPath: (p: string) => p,
@@ -132,21 +143,56 @@ describe('tui App 键位交互冒烟（test host bridge）', () => {
     expect(frame).toContain('2. Containers 容器');
     expect(frame).not.toContain('1. Projects 项目');
 
-    // ? 帮助开关在 Containers 面板验证（T7：面板 3 复合 [流水线+脚本区] 后 80x24 测试宿主
-    // 里 in-flow 帮助浮层会挤扁面板排版——帮助浮层完善随 T8；此处验行为，不在 24 行验浮层排版）
+    // 3 Deploy：T6 实装（步骤条面板，无部署任务时为空态）
+    await bridge.writeInput('3');
+    expect(frame).toContain('3. Deploy 部署');
+    expect(frame).toContain('暂无部署任务');
+
     await bridge.writeInput('?');
     expect(frame).toContain('快捷键帮助');
     await bridge.writeInput('?');
     expect(frame).not.toContain('快捷键帮助');
 
-    // 3 Deploy：T6 流水线 + T7 脚本区复合（无部署任务时流水线空态 + 脚本扫描列表）
-    await bridge.writeInput('3');
-    expect(frame).toContain('3. Deploy 部署');
-    expect(frame).toContain('暂无部署任务');
-    expect(frame).toContain('Scripts 脚本（deploy/ 目录）');
-
     await bridge.writeInput('q');
     await app.waitUntilExit(); // exit() 无 error → resolve；带 error 会 reject 令本用例失败
+  });
+
+  it('R20 锚：Projects r 开脚本浮层（扫描该项目 deploy/、浮层挂模态闸 q 不退出）→ Esc 关闭回 Projects', async () => {
+    const dir = mkdtempSync(resolve(tmpdir(), 'deploy-cli-test-'));
+    mkdirSync(resolve(dir, 'deploy'));
+    writeFileSync(resolve(dir, 'deploy', 'hello.sh'), 'echo hi\n', 'utf-8');
+    mockConfig.current.projects = [{ name: 'deploy-cli-test', path: dir, deployDir: 'deploy' }];
+    try {
+      const stdin = new PassThrough();
+      const stdout = new PassThrough();
+      let frame = '';
+      const bridge = createTestHostBridge({ onFrame: (f) => (frame = f.dynamic) });
+      const app = createApp(App);
+      let exited = false;
+      void app.waitUntilExit().then(() => (exited = true));
+      bridge.mount(app, { stdin, stdout, color: false });
+      await app.waitUntilRenderFlush();
+      expect(frame).toContain('1. Projects 项目'); // 项目已注册（80 列下行名截断，行存在即可）
+
+      await bridge.writeInput('r'); // 项目动作：开脚本浮层
+      await app.waitUntilRenderFlush();
+      expect(frame).toContain('Scripts 脚本');
+      expect(frame).toContain('deploy-cli-test/hello.sh'); // 扫描该项目 deploy/ 列表可见
+
+      await bridge.writeInput('q'); // 浮层模态闸：不退出（删 useModalGate 此处必红）
+      await new Promise((r) => setTimeout(r, 100));
+      expect(exited).toBe(false);
+
+      await bridge.writeInput('\x1b'); // esc 关闭浮层
+      expect(frame).toContain('1. Projects 项目');
+
+      await bridge.writeInput('q');
+      await app.waitUntilExit();
+      expect(exited).toBe(true);
+    } finally {
+      mockConfig.current.projects = [];
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('确认弹窗期间全局键停用（R17）：3 不切面板、q 不退出；取消后恢复', async () => {

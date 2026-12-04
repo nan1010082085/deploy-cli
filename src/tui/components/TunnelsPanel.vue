@@ -2,22 +2,28 @@
 import { ref, watch } from 'vue';
 import { Box, Text, useInput } from '@vue-tui/runtime';
 import { keyName } from '../composables/useKeymap';
+import ConfirmModal from './ConfirmModal.vue';
 import type { TunnelState } from '../../types';
 
 /**
- * Tunnels 面板（spec 6.4 面板 5）：旧 v0.1.0 TunnelPanel 迁移——j/k/s/x/a 语义原样保留。
+ * Tunnels 面板（spec 6.4 面板 5）：旧 v0.1.0 TunnelPanel 迁移——j/k/s/x/a 语义保留。
+ * R21 确认闸分流：start 类（s/a）直接执行（非破坏）；x 停止=中断在用连接，走 ConfirmModal。
  * 只吃 ViewModel（rows）；动作经 emit 交 App 接线（useTunnels）。
  */
 const props = defineProps<{ rows: readonly TunnelState[] }>();
 
 const emit = defineEmits<{
-  /** 项目动作出口：启动/停止选中隧道、全部启动（旧 s/x/a） */
+  /** 启动选中隧道 / 全部启动（R21：start 类直接执行） */
   start: [name: string];
+  /** 停止选中隧道（确认后才发出） */
   stop: [name: string];
   startAll: [];
 }>();
 
 const sel = ref(0);
+/** 确认挂起（R21：x 停止=中断在用连接）；挂起期间面板键位全部停用 */
+const pendingStop = ref<string | null>(null);
+
 watch(
   () => props.rows.length,
   () => {
@@ -26,14 +32,21 @@ watch(
 );
 
 useInput((event) => {
+  if (pendingStop.value !== null) return; // 确认弹窗独占输入，选中不得漂移
   const name = keyName(event);
   if (name === 'a') emit('startAll'); // 空列表同样发出（接收方自会空转）
   if (props.rows.length === 0) return;
   if (name === 'j' || name === 'down') sel.value = Math.min(sel.value + 1, props.rows.length - 1);
   else if (name === 'k' || name === 'up') sel.value = Math.max(sel.value - 1, 0);
   else if (name === 's') emit('start', props.rows[sel.value]!.name);
-  else if (name === 'x') emit('stop', props.rows[sel.value]!.name);
-});
+  else if (name === 'x') pendingStop.value = props.rows[sel.value]!.name;
+}, { isActive: () => pendingStop.value === null });
+
+function onStopConfirm(): void {
+  const name = pendingStop.value;
+  pendingStop.value = null;
+  if (name !== null) emit('stop', name);
+}
 
 const STATUS_MARK: Record<TunnelState['status'], string> = {
   running: '●',
@@ -64,6 +77,13 @@ const STATUS_COLOR: Record<TunnelState['status'], 'green' | 'red' | 'gray'> = {
       <Box :flexGrow="1"><Text v-if="t.message" color="red" wrap="truncate"> {{ t.message }}</Text></Box>
     </Box>
 
-    <Text dimColor>j/k 选择 · s 启动 · x 停止 · a 全部启动</Text>
+    <Text dimColor>j/k 选择 · s 启动 · x 停止（确认） · a 全部启动</Text>
+
+    <ConfirmModal
+      :visible="pendingStop !== null"
+      :message="`确认停止隧道 ${pendingStop ?? ''}？将中断在用连接`"
+      @confirm="onStopConfirm"
+      @cancel="pendingStop = null"
+    />
   </Box>
 </template>

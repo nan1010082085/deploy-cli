@@ -339,6 +339,20 @@ describe('tui/ProjectsPanel', () => {
     expect(refreshed).toBe(1);
   });
 
+  it('R20：r 按选中行发 scripts（脚本浮层的项目动作入口）', async () => {
+    const scripted: string[] = [];
+    const { write } = await mountWithProps(ProjectsPanel, {
+      rows: ROWS,
+      onScripts: (name: string) => scripted.push(name),
+    });
+
+    await write('r');
+    await write('j');
+    await write('r');
+
+    expect(scripted).toEqual(['proj-a', 'proj-b']);
+  });
+
   it('空列表显示（暂无项目）', async () => {
     const { frame } = await mountWithProps(ProjectsPanel, { rows: [] });
     expect(frame()).toContain('（暂无项目）');

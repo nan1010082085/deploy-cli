@@ -19,6 +19,7 @@ import { useProjects } from './composables/useProjects';
 import { useScripts } from './composables/useScripts';
 import { useTunnels } from './composables/useTunnels';
 import type { CreateResult } from './composables/useWizard';
+import type { DeployScript } from '../types';
 
 const { exit } = useApp();
 const { logs, info, success, error: logError } = useLogs();
@@ -61,6 +62,8 @@ const {
 const activePanel = ref<PanelId>('projects');
 const helpVisible = ref(false);
 const wizardOpen = ref(false);
+/** R20：脚本浮层目标项目名（null=浮层关） */
+const scriptsFor = ref<string | null>(null);
 
 useKeymap({
   onPanel: (panel) => {
@@ -77,9 +80,8 @@ useKeymap({
   },
 });
 
-// 启动即扫描脚本 + 隧道自动启动（v0.1.0 onMounted scan/autoStart 等价）；卸载清理兜底
+// 隧道自动启动（v0.1.0 onMounted autoStart 等价）；卸载清理兜底。脚本扫描随 R20 移至浮层打开时按项目扫
 onMounted(() => {
-  scanScripts();
   void autoStartTunnels();
 });
 onUnmounted(() => {
@@ -128,6 +130,22 @@ function onDeploy(name: string): void {
   void startDeploy(name);
 }
 
+/** Projects r → 脚本浮层（R20 项目动作）：打开即扫该项目 deploy/（输出进 useLogs→Output 面板） */
+function onScripts(name: string): void {
+  scriptsFor.value = name;
+  scanScripts(name);
+}
+
+/** 浮层内 R21 确认后的脚本执行（useScripts.run 消费输出/结果） */
+function onScriptRun(script: DeployScript, args: string[]): void {
+  void runScript(script, args);
+}
+
+/** 浮层内 f 重扫（同项目范围） */
+function onScriptRefresh(): void {
+  if (scriptsFor.value !== null) scanScripts(scriptsFor.value);
+}
+
 /** 创建向导落盘成功（WizardPanel 经 ConfirmModal 确认后）：日志 + 关闭时刷新列表 */
 function onWizardCreated(result: CreateResult): void {
   success(`创建托管项目成功: ${result.config.name}（${result.dir}）`);
@@ -150,11 +168,22 @@ function onWizardClose(): void {
     <!-- 主面板区：六面板全部实装（T7 隧道/脚本迁移收尾）；创建向导（n）打开时独占主区 -->
     <Box :flexDirection="'column'" :flexGrow="1" :paddingX="1">
       <WizardPanel v-if="wizardOpen" @created="onWizardCreated" @close="onWizardClose" />
+      <!-- R20：脚本浮层（Projects r 项目动作）——挂模态闸，Esc 关闭 -->
+      <ScriptsPanel
+        v-else-if="scriptsFor !== null"
+        :project="scriptsFor"
+        :rows="scriptRows"
+        :running="scriptRunning"
+        @run="onScriptRun"
+        @refresh="onScriptRefresh"
+        @close="scriptsFor = null"
+      />
       <ProjectsPanel
         v-else-if="activePanel === 'projects'"
         :rows="projectRows"
         :error="projectError"
         @deploy="onDeploy"
+        @scripts="onScripts"
         @create="wizardOpen = true"
         @refresh="refreshProjects"
       />
@@ -169,19 +198,16 @@ function onWizardClose(): void {
         @remove="(name) => onContainerAction('remove', name)"
         @refresh="refreshContainers"
       />
-      <!-- 面板 3 Deploy：流水线（T6）+ 脚本区（T7，v0.1.0 DeployPanel 语义）复合；
-           gap=0 + 脚本区单行空态：80x24 终端部署进行时 21 行恰好放下（部署框 15 + 脚本框 6） -->
-      <Box v-else-if="activePanel === 'deploy'" :flexDirection="'column'" :flexGrow="1" :gap="0">
-        <DeployPanel
-          :project-name="deployProject"
-          :steps="deploySteps"
-          :lines="deployLines"
-          :running="deployRunning"
-          :done="deployDone"
-          :failed-step="deployFailedStep"
-        />
-        <ScriptsPanel :rows="scriptRows" :running="scriptRunning" @run="runScript" @refresh="scanScripts" />
-      </Box>
+      <!-- 面板 3 Deploy：T6 流水线视图（R20：脚本=Projects 动作浮层，不在此复合） -->
+      <DeployPanel
+        v-else-if="activePanel === 'deploy'"
+        :project-name="deployProject"
+        :steps="deploySteps"
+        :lines="deployLines"
+        :running="deployRunning"
+        :done="deployDone"
+        :failed-step="deployFailedStep"
+      />
       <StatusPanel v-else-if="activePanel === 'status'" :rows="healthRows" :error="healthError" @refresh="refreshHealth" />
       <TunnelsPanel
         v-else-if="activePanel === 'tunnels'"
