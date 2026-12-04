@@ -19,8 +19,9 @@ const modalType = ref<ModalType>(null);
 
 useInput((event) => {
   if (!props.visible || modalType.value !== null) return;
-  if (event.type !== 'key') return;
-  const name = event.key.name;
+  // R16 热修：可打印字符以 type:'text' 到达（@vue-tui 0.3.0），归一为字符键名走原分发
+  const name = event.type === 'text' ? (event.text.length === 1 ? event.text : undefined) : event.type === 'key' ? event.key.name : undefined;
+  if (name === undefined) return;
   if (name === '1') modalType.value = 'server';
   else if (name === '2') modalType.value = 'tunnel';
   else if (name === '3') modalType.value = 'project';

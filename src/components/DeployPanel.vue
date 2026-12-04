@@ -22,8 +22,9 @@ watch(() => props.scripts.length, (len) => {
 
 useInput((event) => {
   if (!props.isActive) return;
-  if (event.type !== 'key') return;
-  const name = event.key.name;
+  // R16 热修：可打印字符以 type:'text' 到达（@vue-tui 0.3.0），归一为字符键名走原分发
+  const name = event.type === 'text' ? (event.text.length === 1 ? event.text : undefined) : event.type === 'key' ? event.key.name : undefined;
+  if (name === undefined) return;
   if (name === 'j' || name === 'down') {
     selected.value = Math.min(selected.value + 1, props.scripts.length - 1);
   } else if (name === 'k' || name === 'up') {

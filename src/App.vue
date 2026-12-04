@@ -35,8 +35,10 @@ function log(level: LogEntry['level'], message: string) {
 }
 
 useInput((event) => {
-  if (event.type !== 'key') return;
-  const name = event.key.name;
+  // R16 热修（@vue-tui 0.3.0 事件模型适配）：可打印字符以 type:'text' 到达，命名键才是 type:'key'（原写法只认 key 事件致字符热键全失效）。
+  // 归一 name=字符键名（仅单字符，多字符文本/粘贴不触发热键，语义同旧 paste 过滤）、char=可插入文本（弹窗输入）。
+  const name = event.type === 'text' ? (event.text.length === 1 ? event.text : undefined) : event.type === 'key' ? event.key.name : undefined;
+  const char = event.type === 'text' ? event.text : event.type === 'key' ? event.key.character : undefined;
 
   // 配置面板打开时，全局快捷键只处理关闭
   if (showConfig.value) {
@@ -67,8 +69,8 @@ useInput((event) => {
       paramInput.value = paramInput.value.slice(0, -1);
       return;
     }
-    if (event.key.character) {
-      paramInput.value += event.key.character;
+    if (char) {
+      paramInput.value += char;
     }
     return;
   }

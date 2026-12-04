@@ -28,8 +28,9 @@ watch(() => props.visible, (v) => {
 
 useInput((event) => {
   if (!props.visible) return;
-  if (event.type !== 'key') return;
-  const name = event.key.name;
+  // R16 热修：可打印字符以 type:'text' 到达（@vue-tui 0.3.0）——name 归一字符键名、char 归一可插入文本
+  const name = event.type === 'text' ? (event.text.length === 1 ? event.text : undefined) : event.type === 'key' ? event.key.name : undefined;
+  const char = event.type === 'text' ? event.text : event.type === 'key' ? event.key.character : undefined;
   if (name === 'escape') {
     emit('cancel');
     return;
@@ -48,9 +49,9 @@ useInput((event) => {
     return;
   }
   // 文本输入
-  if (event.key.character) {
+  if (char) {
     const key = props.fields[fieldIdx.value].key;
-    values.value[key] += event.key.character;
+    values.value[key] += char;
   }
 }, { isActive: () => props.visible });
 </script>
