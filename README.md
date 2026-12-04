@@ -14,6 +14,13 @@
 - [ssh2](https://github.com/mscdex/ssh2) - SSH 客户端
 - Vite HMR 开发 + tsdown 生产构建
 
+## 安装
+
+```bash
+npm i -g @dongnanyang/deploy-cli
+deploy-cli        # 启动交互式 TUI
+```
+
 ## 快速开始
 
 ```bash
@@ -59,15 +66,32 @@ npm start        # 运行生产构建
 }
 ```
 
-## 按键
+## TUI 快捷键
 
-| 键 | 作用 |
-|---|---|
-| `j`/`k` | 上下选择 |
-| `s` | 启动隧道 |
-| `x` | 停止隧道 |
-| `a` | 启动全部隧道 |
-| `Enter` | 执行部署脚本 |
-| `Tab` | 切换面板焦点 |
-| `1`/`2`/`3` | 跳转到 Tunnels/Deploy/Output |
-| `q` | 退出 |
+| 面板 | 键 | 作用 |
+|---|---|---|
+| 全局 | `1`-`6` | 切换面板（Projects/Containers/Deploy/Status/Tunnels/Output） |
+| 全局 | `?` | 打开/关闭快捷键帮助 |
+| 全局 | `q` | 退出（停全部隧道） |
+| Projects | `j`/`k` | 上下选择 |
+| Projects | `n` | 新建项目（创建向导） |
+| Projects | `d` | 部署选中项目 |
+| Projects | `r` | 打开脚本浮层（该项目 `deploy/` 目录） |
+| Projects | `f` | 刷新 |
+| Containers | `j`/`k` | 上下选择 |
+| Containers | `l` | 查看容器日志（跟随） |
+| Containers | `r`/`s`/`x` | 重启/停止/删除（确认后执行，删除带 force） |
+| Containers | `f` | 刷新 |
+| Deploy | — | 只读步骤流（Projects 按 `d` 发起） |
+| Status | `f` | 刷新 |
+| Tunnels | `j`/`k` | 上下选择 |
+| Tunnels | `s`/`a` | 启动选中/全部隧道 |
+| Tunnels | `x` | 停止隧道（确认） |
+| Output | `g`/`G` | 到顶/底 |
+| Output | `↑`/`↓` | 逐行滚动 |
+| 脚本浮层 | `Enter`/`p` | 执行（空参/传参，均需 `y` 确认） |
+| 脚本浮层 | `f`/`Esc` | 重扫/返回 |
+| 创建向导 | `Enter`/`c`/`Esc` | 前进/重检 compose/返回 |
+| 确认弹窗 | `y`/`Enter`、`n`/`Esc` | 确认、取消（期间全局键停用） |
+
+> 快捷键表与实现同源（`src/tui/composables/useKeymap.ts`），完整表见 TUI 内 `?` 帮助。
