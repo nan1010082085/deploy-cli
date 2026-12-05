@@ -3,7 +3,8 @@ import { defineConfig } from 'vitepress'
 export default defineConfig({
   title: 'Deploy CLI',
   description: '部署 CLI：Docker/nginx/项目部署的终端 TUI 与 CLI',
-  // 文档站迁至独立域名 deploy-cli.pyflow.icu 根路径（M3-T3），base 用默认 '/'
+  // 文档站挂回 portal 路径 pyflow.icu/deploy-cli/（继承 portal 证书，HTTPS 直接可用），base 与路径一致
+  base: '/deploy-cli/',
   // docs/superpowers/ 为工作过程文档，不进文档站
   srcExclude: ['superpowers/**'],
   themeConfig: {

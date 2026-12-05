@@ -256,14 +256,7 @@ TUI 创建向导（Projects 按 `n`）在托管目录内一键建项目，适合
 
 ## 文档站
 
-完整文档站（本 README 的展开版）：`http://deploy-cli.pyflow.icu/`，源文件在 `docs/`（VitePress）。
-
-> **SSL 待补**：文档站（`deploy-cli.pyflow.icu`）与测试域（`deploy-cli-test.pyflow.icu`）的 HTTPS/ACME 签发待 DNS 就绪后补验。前置 DNS A 记录（DNSPod，均指向服务器 `101.42.90.95`）：
->
-> - `deploy-cli.pyflow.icu` → `101.42.90.95`
-> - `deploy-cli-test.pyflow.icu` → `101.42.90.95`
->
-> DNS 就绪后补验 checklist：真实签发 / 证书实存断言（ECDSA `_ecc` 路径）/ 续期钩子 / 清理 / `doctor` acme 口径复核（见 M3 计划 Task 4）。当前文档站仅 HTTP（`nginx.ssl: none`）。
+完整文档站（本 README 的展开版）：`https://pyflow.icu/deploy-cli/`，源文件在 `docs/`（VitePress）。文档站挂在 portal 路径 `/deploy-cli/` 下，继承 portal 既有证书，HTTPS 直接可用（无独立 SSL 待办）。
 
 ## 开发
 
