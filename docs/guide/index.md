@@ -77,7 +77,7 @@ deploy-cli
 |------|------|
 | `deploy-cli`（无参） | 启动 TUI（默认） |
 | `deploy-cli tui` | 同上 |
-| `deploy-cli --tui-next` | 预览期开关别名，与缺省同义（去留留 1.0.0 终版定稿） |
+| `deploy-cli --tui-next` | 兼容别名，与缺省/`tui` 同义（1.0.0 定稿：保留为兼容入口，历史脚本不受影响；新用法直接 `deploy-cli`） |
 | 其余 argv | 走 CLI 子命令；拼错/废弃开关报「未知命令」退出 1，不误进 TUI |
 
 ## 退出码
