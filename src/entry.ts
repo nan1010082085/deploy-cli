@@ -1,6 +1,6 @@
 /**
  * 入口分发层（F12 收拢终态）：TUI 变体开关与子命令委托归一处 switch，不再散落。
- * - `tui`/无参/`--tui-next` → 新 TUI（M2-T8 旧 UI 退役后唯一 TUI；`--tui-next` 为预览期别名，保留中，去留 M3 文档定稿）
+ * - `tui`/无参/`--tui-next` → 新 TUI（M2-T8 旧 UI 退役后唯一 TUI；`--tui-next` 为兼容别名——1.0.0 定稿：保留为兼容入口，与缺省行为相同）
  * - 其余 argv → cli 子命令（委托 cli.main；拼错/废弃开关走此路报未知命令，不误进 TUI）
  */
 export type EntryTarget = 'tui' | 'cli';

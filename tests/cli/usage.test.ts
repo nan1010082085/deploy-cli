@@ -22,7 +22,7 @@ describe('cli USAGE 文档面（T4#6：--tui-next 入 USAGE）', () => {
     expect(code).toBe(0);
     expect(text).toContain('deploy-cli            启动交互式 TUI');
     expect(text).toContain('deploy-cli tui        启动交互式 TUI');
-    expect(text).toContain('deploy-cli --tui-next 启动交互式 TUI（预览开关别名，与缺省同义）');
+    expect(text).toContain('deploy-cli --tui-next 启动交互式 TUI（兼容别名，与缺省行为相同）');
     for (const cmd of ['doctor', 'ps', 'logs', 'project', 'nginx', 'deploy', 'status']) {
       expect(text).toContain(`deploy-cli ${cmd}`);
     }

@@ -7,7 +7,7 @@ describe('入口分发（F12 收拢终态：一处 switch）', () => {
     expect(resolveEntry([])).toBe('tui');
     expect(resolveEntry(['tui'])).toBe('tui');
     expect(resolveEntry(['tui', 'extra'])).toBe('tui');
-    expect(resolveEntry(['--tui-next'])).toBe('tui'); // 预览开关过渡为别名（保留中）
+    expect(resolveEntry(['--tui-next'])).toBe('tui'); // 兼容别名（1.0.0 定稿保留）
   });
 
   it('⑥ 退役/拼错开关 → cli 报未知命令路径，不误进 TUI（--legacy-tui 已随旧 UI 同版删除）', () => {
