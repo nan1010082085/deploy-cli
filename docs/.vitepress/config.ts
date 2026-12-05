@@ -2,8 +2,10 @@ import { defineConfig } from 'vitepress'
 
 export default defineConfig({
   title: 'Deploy CLI',
-  description: '本地 TUI 工具 - SSH 隧道 & 部署脚本管理',
+  description: '部署 CLI：Docker/nginx/项目部署的终端 TUI 与 CLI',
   base: '/deploy-cli/',
+  // docs/superpowers/ 为工作过程文档，不进文档站
+  srcExclude: ['superpowers/**'],
   themeConfig: {
     nav: [
       { text: '指南', link: '/guide/' },
@@ -16,8 +18,8 @@ export default defineConfig({
         items: [
           { text: '快速开始', link: '/guide/' },
           { text: '配置说明', link: '/guide/config' },
+          { text: '部署', link: '/guide/deploy' },
           { text: 'SSH 隧道', link: '/guide/tunnels' },
-          { text: '部署脚本', link: '/guide/deploy' },
           { text: '快捷键', link: '/guide/shortcuts' },
         ]
       }

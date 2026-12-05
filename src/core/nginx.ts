@@ -372,7 +372,7 @@ export function createNginx(
       const hadLink = link ? pathExists(link) : false;
 
       /**
-       * 与 applySite 同等回滚对等（R2）+ 写盘段同款收口（R13）：逐项守护（单项失败记 stderr 继续恢复其余项），
+       * 与 applySite 同等回滚对等（R2）+ 写盘段同款收口（R13）：逐项守护（单项失败记注入 sink/日志 继续恢复其余项），
        * 回滚自身绝不抛错；软链仅在缺失时重建（unlink 失败的半删场景下软链仍在，不得 EEXIST 二次伤害）。
        */
       const rollback = (): void => {

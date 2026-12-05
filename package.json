@@ -1,7 +1,7 @@
 {
   "name": "@dongnanyang/deploy-cli",
-  "version": "0.14.3",
-  "description": "Local CLI TUI for SSH tunnels & deploy scripts",
+  "version": "1.0.0-rc.1",
+  "description": "部署 CLI：Docker/nginx/项目部署的终端 TUI 与 CLI",
   "type": "module",
   "main": "./dist/api.js",
   "exports": {
@@ -23,9 +23,9 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "npm run build",
-    "docs:dev": "vitepress dev docs",
-    "docs:build": "vitepress build docs",
-    "docs:preview": "vitepress preview docs"
+    "docs:dev": "cd docs && npx vitepress dev",
+    "docs:build": "cd docs && npx vitepress build",
+    "docs:preview": "cd docs && npx vitepress preview"
   },
   "dependencies": {
     "@vue-tui/components": "^0.3.0",
