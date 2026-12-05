@@ -27,6 +27,9 @@ function runningContainer(name: string, state = 'running', labels?: Record<strin
   };
 }
 
+// T3#1 注：fakeDocker 忽略入参 name 预过滤（真实 docker 是 --filter name= 子串预过滤，
+// 归属判定全靠 containerBelongsToProject 后过滤）——勿误读为 name 过滤在此生效；
+// 用例需模拟预过滤时自行按 name 收窄返回集。
 function fakeDocker(containers: ContainerInfo[]): DockerApi {
   return {
     async listContainers() {

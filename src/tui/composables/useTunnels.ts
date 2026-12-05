@@ -24,6 +24,8 @@ export interface UseTunnelsReturn {
   autoStart(): Promise<void>;
   /** 退出清理：停全部隧道（q 干净退出） */
   cleanup(): void;
+  /** 行刷新（R25）：manager.states() 重读——会话内 config.json 新增隧道后切面板即可见（缺的只是触发点） */
+  refresh(): void;
 }
 
 /**
@@ -110,5 +112,10 @@ export function useTunnels(opts: UseTunnelsOpts = {}): UseTunnelsReturn {
     manager.stopAll();
   }
 
-  return { tunnels, start, stop, startAll, autoStart, cleanup };
+  function refresh(): void {
+    // R25：states() 操作时重读（R24），此触发点供 App 面板切换调用——会话内新增隧道即刻可见
+    tunnels.value = manager.states();
+  }
+
+  return { tunnels, start, stop, startAll, autoStart, cleanup, refresh };
 }

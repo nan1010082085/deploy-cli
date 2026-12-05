@@ -41,7 +41,8 @@ useInput((event) => {
     backgroundColor="black"
   >
     <Text bold color="yellow">⚠ 确认操作</Text>
-    <Text color="white">{{ props.message }}</Text>
+    <!-- M3 递延 #5：message 是安全核对内容（超长容器名等），wrap="hard" 折行承载全名——不许静默截断丢字 -->
+    <Text color="white" wrap="hard">{{ props.message }}</Text>
     <Text color="white" dimColor>[y] 确认 / [n] 取消</Text>
   </Box>
 </template>

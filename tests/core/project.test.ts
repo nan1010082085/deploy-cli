@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, writeFileSync, readFileSync, readdirSync, existsSync, mkdirSync } from 'fs';
+import { mkdtempSync, writeFileSync, readFileSync, readdirSync, existsSync, mkdirSync, chmodSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { resolve } from 'path';
 import { parse as parseYaml } from 'yaml';
@@ -592,6 +592,8 @@ describe('core/project 托管目录与 createManagedProject（M2-T3）', () => {
     expect(p.loadProject(dir).services).toEqual(['web', 'worker']);
     const cfg = JSON.parse(readFileSync(resolve(home, '.deploy-cli', 'config.json'), 'utf-8'));
     expect(cfg.projects).toEqual([{ name: 'deploy-cli-test-web', path: dir, deployDir: 'deploy' }]);
+    // T3#6：compose 型同 image 型——绝不落 cwd（零残留断言）
+    expect(readdirSync(workCwd)).toEqual([]);
   });
 
   it('createManagedProject static 型：deploy.yaml 含 root，无 compose 文件，自动注册', async () => {
@@ -604,6 +606,8 @@ describe('core/project 托管目录与 createManagedProject（M2-T3）', () => {
     expect(readdirSync(dir)).toEqual(['deploy.yaml']);
     expect(config.root).toBe('/var/www/deploy-cli-test-site');
     expect(p.loadProject(dir).root).toBe('/var/www/deploy-cli-test-site');
+    // T3#6：static 型同 image 型——绝不落 cwd（零残留断言）
+    expect(readdirSync(workCwd)).toEqual([]);
   });
 
   it('非法 name/必填缺失拒绝且零落盘；既有 deploy.yaml 或无 marker compose 拒绝覆盖', async () => {
@@ -647,5 +651,101 @@ describe('src/api 编程接口（M2-T3 向导/脚本入口）', () => {
     expect(typeof api.generateCompose).toBe('function');
     expect(typeof api.addProject).toBe('function');
     expect(api.PROJECT_LABEL).toBe('deploy-cli.project');
+  });
+
+  it('M3 递延 #7：API 面自洽——loadConfig/saveConfig 一并导出（配置读写与项目注册同入口）', async () => {
+    const api = await import('../../src/api');
+    expect(typeof api.loadConfig).toBe('function');
+    expect(typeof api.saveConfig).toBe('function');
+    // 与 core/config 同一实现（非重复导出面）
+    const config = await import('../../src/core/config');
+    expect(api.loadConfig).toBe(config.loadConfig);
+    expect(api.saveConfig).toBe(config.saveConfig);
+  });
+
+  it('M3 递延 #6：package.json exports 补 "./package.json" 兜底（打包器/工具链自省入口）', () => {
+    const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf-8')) as {
+      exports: Record<string, string>;
+    };
+    expect(pkg.exports['./package.json']).toBe('./package.json');
+  });
+});
+
+describe('core/project createManagedProject 收尾护栏（M3 递延 #9 / T3#5）', () => {
+  let home: string;
+  let workCwd: string;
+  let originalCwd: string;
+
+  beforeEach(() => {
+    home = mkdtempSync(resolve(tmpdir(), 'deploy-cli-test-home-'));
+    workCwd = mkdtempSync(resolve(tmpdir(), 'deploy-cli-test-cwd-'));
+    originalCwd = process.cwd();
+    process.chdir(workCwd);
+    vi.stubEnv('HOME', home);
+  });
+
+  afterEach(() => {
+    process.chdir(originalCwd);
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+    rmSync(workCwd, { recursive: true, force: true });
+  });
+
+  async function importProject() {
+    vi.resetModules();
+    return await import('../../src/core/project');
+  }
+
+  it('覆盖护栏 field 分类改 path：deploy.yaml 冲突与 compose 冲突均归 path（非 name）', async () => {
+    const p = await importProject();
+    // 既有 deploy.yaml 拒绝覆盖 → field='path'（冲突在目标路径，不在 name 字段）
+    const dir = p.managedDir('deploy-cli-test-dupe');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(resolve(dir, 'deploy.yaml'), 'name: deploy-cli-test-dupe\n', 'utf-8');
+    let caught: unknown;
+    try {
+      p.createManagedProject({ name: 'deploy-cli-test-dupe', type: 'static', root: '/var/www' });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(p.ProjectConfigError);
+    expect((caught as InstanceType<typeof p.ProjectConfigError>).field).toBe('path');
+
+    // 无 marker compose 拒绝覆盖 → 同样 field='path'
+    const dir2 = p.managedDir('deploy-cli-test-dupe2');
+    mkdirSync(dir2, { recursive: true });
+    writeFileSync(resolve(dir2, 'docker-compose.yml'), 'services:\n  handmade:\n    image: alpine\n', 'utf-8');
+    let caught2: unknown;
+    try {
+      p.createManagedProject({ name: 'deploy-cli-test-dupe2', type: 'image', image: 'nginx:alpine' });
+    } catch (error) {
+      caught2 = error;
+    }
+    expect(caught2).toBeInstanceOf(p.ProjectConfigError);
+    expect((caught2 as InstanceType<typeof p.ProjectConfigError>).field).toBe('path');
+  });
+
+  it('saveConfig 注册失败：报错带半成品提示（托管文件已写入 + 目录 + 补救指引），不静默丢线索', async () => {
+    const p = await importProject();
+    // 先造合法 config.json 再置只读：loadConfig 可读、saveConfig 写入必抛 → 半成品路径
+    const cfgDir = resolve(home, '.deploy-cli');
+    mkdirSync(cfgDir, { recursive: true });
+    writeFileSync(resolve(cfgDir, 'config.json'), '{"servers":[],"tunnels":[],"projects":[]}\n', 'utf-8');
+    chmodSync(resolve(cfgDir, 'config.json'), 0o444);
+
+    let caught: unknown;
+    try {
+      p.createManagedProject({ name: 'deploy-cli-test-half', type: 'static', root: '/var/www' });
+    } catch (error) {
+      caught = error;
+    }
+
+    const message = (caught as Error).message;
+    // 半成品提示：托管文件已写入 + 目录可见 + 补救指引（手动 project add / 删目录重试）
+    expect(message).toContain('半成品');
+    expect(message).toContain('deploy-cli-test-half');
+    expect(message).toMatch(/project add|删除/);
+    // 文件确实已落盘（提示非空穴），注册表未写入
+    expect(existsSync(resolve(home, '.deploy-cli', 'projects', 'deploy-cli-test-half', 'deploy.yaml'))).toBe(true);
   });
 });

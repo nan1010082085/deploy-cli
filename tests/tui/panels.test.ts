@@ -298,6 +298,36 @@ describe('tui/useHealth 健康聚合 ViewModel', () => {
     expect(rows.value[0]).toMatchObject({ name: 'proj-b', containers: '配置不可用', http: '-', nginx: '-' });
     expect(rows.value[0]?.error).toContain('配置不可用');
   });
+
+  it('T5#4：抛错分支 seq 判定——过期刷新的 load 异常不得覆盖新状态', async () => {
+    const dirA = tmpProject('name: proj-a\ntype: static\nroot: ./dist\n');
+    let reentered = false;
+    let inner: Promise<void> | undefined;
+    // 重入触发过期：load 首次调用先推进 seq（重入 refresh）再抛错——本次刷新立即过期，
+    // 抛错分支若无 seq 判定会把 rows 清空/error 写脏，覆盖重入刷新的新状态
+    const h = useHealth({
+      load: () => {
+        if (!reentered) {
+          reentered = true;
+          inner = h.refresh();
+          throw new Error('配置文件损坏');
+        }
+        return configWith({ name: 'proj-a', path: dirA });
+      },
+      docker: fakeDocker({
+        async listContainers() {
+          return [container('proj-a-1', 'running')];
+        },
+      }),
+      nginx: emptyNginx,
+    });
+
+    await h.refresh(); // my=1：load 重入 refresh（seq=2）后抛错 → 过期写须被丢弃
+    await inner;
+
+    expect(h.error.value).toBeUndefined(); // 过期异常不得覆盖
+    expect(h.rows.value.map((r) => r.name)).toEqual(['proj-a']); // 过期清空不得覆盖
+  });
 });
 
 // ---------- ProjectsPanel（渲染字段 + 动作事件出口） ----------
@@ -412,6 +442,27 @@ describe('tui/ConfirmModal', () => {
     await write('y');
     await write('n');
     expect(fired).toBe(0);
+  });
+
+  it('M3 递延 #5：超长容器名 message 全名完整可达——wrap 承载不静默截断（安全核对内容）', async () => {
+    // 100+ 字符容器名，每 8 字符一段唯一标记（s00..s12）：截断会丢尾段，断字会拆段——两头都逮住
+    const segs = Array.from({ length: 13 }, (_, i) => `s${String(i).padStart(2, '0')}xxxxxx`);
+    const name = `deploy-cli-test-${segs.join('')}`;
+    const { frame } = await mountWithProps(
+      inSizedHost({
+        visible: true,
+        message: `将停止并强制删除容器 ${name}？`,
+        onConfirm: () => {},
+        onCancel: () => {},
+      }),
+      {},
+    );
+
+    // 全名完整可达：去掉边框/空白后逐段核对（wrap 折行不得断字丢字、不得尾部静默截断）
+    const stripped = frame().replace(/[\s│╭╮╰╯─]+/g, '');
+    for (const seg of segs) {
+      expect(stripped, `段 ${seg} 必须完整可达`).toContain(seg);
+    }
   });
 });
 
@@ -566,6 +617,28 @@ describe('tui/StatusPanel', () => {
     expect(a.frame()).toContain('（暂无项目）');
     await a.write('f');
     expect(refreshed).toBe(1);
+  });
+
+  it('M3 递延 #4：只读列表接入 useListWindow 窗口化（键位面不动）——超容量截断渲染 + 未显示提示，无新增按键', async () => {
+    const rows: HealthRowVm[] = Array.from({ length: 30 }, (_, i) => ({
+      name: `proj-${String(i).padStart(2, '0')}`,
+      containers: '-',
+      http: '-',
+      nginx: '-',
+      error: undefined,
+    }));
+    const { frame, write } = await mountWithProps(StatusPanel, { rows });
+    const out = frame();
+
+    // 窗口化：前 LIST_VIEWPORT_ROWS 行渲染、窗口外不渲染（防无界行挤爆 80x24 布局）
+    expect(out).toContain('proj-00');
+    expect(out).toContain('proj-11');
+    expect(out).not.toContain('proj-12');
+    expect(out).toContain('行未显示');
+
+    // 键位面不动：无 j/k 选中/滚动语义（写 j 不推进窗口），仅 f 刷新
+    await write('j');
+    expect(frame()).not.toContain('proj-12');
   });
 });
 

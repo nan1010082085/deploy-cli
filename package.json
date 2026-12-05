@@ -5,7 +5,8 @@
   "type": "module",
   "main": "./dist/api.js",
   "exports": {
-    ".": "./dist/api.js"
+    ".": "./dist/api.js",
+    "./package.json": "./package.json"
   },
   "bin": {
     "deploy-cli": "./bin/deploy-cli.js"

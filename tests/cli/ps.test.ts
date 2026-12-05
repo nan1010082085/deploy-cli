@@ -1,7 +1,18 @@
-import { describe, it, expect, vi } from 'vitest';
-import { mkdtempSync, writeFileSync } from 'fs';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { mkdtempSync, writeFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { resolve } from 'path';
+
+// T4#5：mkdtemp 目录统一登记清理（测试资源 deploy-cli-test- 前缀零残留）
+const tmpDirs: string[] = [];
+function tmpDir(): string {
+  const dir = mkdtempSync(resolve(tmpdir(), 'deploy-cli-test-'));
+  tmpDirs.push(dir);
+  return dir;
+}
+afterEach(() => {
+  while (tmpDirs.length > 0) rmSync(tmpDirs.pop()!, { recursive: true, force: true });
+});
 import { ps } from '../../src/cli/commands/ps';
 import { logs } from '../../src/cli/commands/logs';
 import { main } from '../../src/cli/index';
@@ -157,7 +168,7 @@ describe('cli/ps', () => {
   });
 
   it('R15① 默认 services 读取=项目 deploy.yaml；读不到降级不过滤（诊断不因坏配置拒列容器）', async () => {
-    const dir = mkdtempSync(resolve(tmpdir(), 'deploy-cli-test-'));
+    const dir = tmpDir();
     writeFileSync(resolve(dir, 'deploy.yaml'), 'name: my-app\ntype: compose\nservices: [web]\n', 'utf-8');
     const rows = [
       { id: 'a1', name: 'my-app-web-1', image: 'img', state: 'running', status: 'Up', ports: '', labels: { 'com.docker.compose.service': 'web' } },
@@ -176,7 +187,7 @@ describe('cli/ps', () => {
     expect(out).toEqual(['NAME\tIMAGE\tSTATE\tPORTS', 'my-app-web-1\timg\trunning\t']);
 
     // 项目目录无 deploy.yaml（读不到 services）→ 降级不过滤，照旧列全部归属容器
-    const emptyDir = mkdtempSync(resolve(tmpdir(), 'deploy-cli-test-'));
+    const emptyDir = tmpDir();
     const { docker: dockerAll } = makeDocker({ listContainers: async () => rows });
     const cap2 = capture();
     const codeAll = await ps(['--project', 'my-app'], {

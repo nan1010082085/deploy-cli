@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Box, Text, useApp } from '@vue-tui/runtime';
+import ConfirmModal from './components/ConfirmModal.vue';
 import ContainersPanel from './components/ContainersPanel.vue';
 import DeployPanel from './components/DeployPanel.vue';
 import OutputPanel from './components/OutputPanel.vue';
@@ -51,6 +52,7 @@ const {
   startAll: startAllTunnels,
   autoStart: autoStartTunnels,
   cleanup: cleanupTunnels,
+  refresh: refreshTunnels,
 } = useTunnels();
 const {
   rows: scriptRows,
@@ -64,6 +66,17 @@ const helpVisible = ref(false);
 const wizardOpen = ref(false);
 /** R20：脚本浮层目标项目名（null=浮层关） */
 const scriptsFor = ref<string | null>(null);
+/** Rec 4：q 退出在途任务确认弹窗（deploy/脚本在途才弹；ConfirmModal 模态闸期间全局键停用） */
+const quitConfirmOpen = ref(false);
+
+/** 在途任务名（deploy 项目 / 脚本 key）：确认弹窗的安全核对内容 */
+const runningTaskLabel = computed<string>(() => {
+  const tasks: string[] = [];
+  if (deployRunning.value) tasks.push(`部署 ${deployProject.value ?? ''}`.trim());
+  if (scriptRunning.value !== null) tasks.push(`脚本 ${scriptRunning.value}`);
+  return tasks.join('、');
+});
+const quitConfirmMessage = computed(() => `退出将中断进行中的任务：${runningTaskLabel.value}，确认退出？`);
 
 /** 状态栏上下文键位（T8）：浮层/向导打开时覆盖面板 hint，防显示过期键位 */
 const statusHint = computed<string | undefined>(() => {
@@ -77,8 +90,13 @@ useKeymap({
     activePanel.value = panel;
     helpVisible.value = false;
   },
-  // q 干净退出（红线）：停全部隧道再退出（v0.1.0 cleanup 等价）
+  // q 干净退出（红线）：停全部隧道再退出（v0.1.0 cleanup 等价）。
+  // Rec 4：deploy/脚本在途时不得静默中断——弹 ConfirmModal 确认后才退（弹窗期间模态闸停用全局键防连触）
   onQuit: () => {
+    if (deployRunning.value || scriptRunning.value !== null) {
+      quitConfirmOpen.value = true;
+      return;
+    }
     cleanupTunnels();
     exit();
   },
@@ -102,6 +120,7 @@ watch(
     if (panel === 'projects') refreshProjects();
     else if (panel === 'containers') void refreshContainers();
     else if (panel === 'status') void refreshHealth();
+    else if (panel === 'tunnels') refreshTunnels(); // R25：会话内新增隧道切面板即可见
   },
   { immediate: true },
 );
@@ -161,6 +180,13 @@ function onWizardCreated(result: CreateResult): void {
 function onWizardClose(): void {
   wizardOpen.value = false;
   refreshProjects();
+}
+
+/** Rec 4：确认退出（y）——清理隧道后退出；取消（n）留会话续跑 */
+function onQuitConfirm(): void {
+  quitConfirmOpen.value = false;
+  cleanupTunnels();
+  exit();
 }
 </script>
 
@@ -235,5 +261,13 @@ function onWizardClose(): void {
 
     <!-- 底部状态栏 -->
     <StatusBar :active-panel="activePanel" :help-visible="helpVisible" :hint="statusHint" />
+
+    <!-- Rec 4：q 退出在途任务确认（absolute 出列布局，R23 同款；模态闸期间全局键停用） -->
+    <ConfirmModal
+      :visible="quitConfirmOpen"
+      :message="quitConfirmMessage"
+      @confirm="onQuitConfirm"
+      @cancel="quitConfirmOpen = false"
+    />
   </Box>
 </template>

@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { Box, Text, useInput } from '@vue-tui/runtime';
 import { keyName, PANEL_KEY_HINTS } from '../composables/useKeymap';
+import { useListWindow } from '../composables/useListWindow';
 import type { HealthRowVm } from '../composables/useHealth';
 
 /**
  * Status 面板（spec 6.4）：项目健康聚合 CONTAINERS/HTTP/NGINX（口径同 CLI status 表格）。
  * 只吃 ViewModel（rows）；单行错误降级展示（检查失败/配置不可用行 + 继续，M2-T2 #10 的 UI 面）。
+ * M3 递延 #4：只读列表接入 useListWindow 窗口化（防无界行挤爆 80x24 布局）——键位面不动：
+ * 本面板无 j/k 选中语义，窗口固定头部（sel=0），截断提示只报行数不引 j/k。
  */
 const props = defineProps<{
   rows: readonly HealthRowVm[];
@@ -20,6 +23,8 @@ const emit = defineEmits<{
 useInput((event) => {
   if (keyName(event) === 'f') emit('refresh');
 });
+
+const { visible } = useListWindow(() => props.rows, () => 0);
 </script>
 
 <template>
@@ -35,7 +40,7 @@ useInput((event) => {
 
     <Text v-if="props.error !== undefined" color="red">加载失败: {{ props.error }}</Text>
     <Text v-else-if="props.rows.length === 0" dimColor>（暂无项目）</Text>
-    <template v-for="row in props.rows" :key="row.name">
+    <template v-for="row in visible" :key="row.name">
       <Box :flexDirection="'row'">
         <Box :width="20"><Text wrap="truncate">{{ row.name }}</Text></Box>
         <Box :width="16">
@@ -55,6 +60,10 @@ useInput((event) => {
       <!-- 单行降级详情（CLI status 的 error 行口径），不中断后续行 -->
       <Text v-if="row.error !== undefined" color="red">{{ row.error }}</Text>
     </template>
+    <!-- 只读窗口截断提示：不引 j/k（本面板无选中语义，键位面不动） -->
+    <Text v-if="props.rows.length > visible.length" dimColor>
+      ↓ {{ props.rows.length - visible.length }} 行未显示（只读窗口）
+    </Text>
 
     <Text dimColor>{{ PANEL_KEY_HINTS.status }}</Text>
   </Box>

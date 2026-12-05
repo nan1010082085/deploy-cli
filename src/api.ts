@@ -19,3 +19,5 @@ export {
 } from './core/project';
 export { PROJECT_LABEL, COMPOSE_SERVICE_LABEL } from './core/types';
 export type { DeployYaml, ProjectType } from './core/types';
+// M3 递延 #7：配置读写一并导出（API 面自洽——注册/注销项目需与 loadConfig/saveConfig 同入口使用）
+export { loadConfig, saveConfig } from './core/config';

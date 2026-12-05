@@ -287,11 +287,13 @@ export function createManagedProject(input: {
   const composePath = resolve(dir, DEFAULT_COMPOSE_FILE);
   const composeText = config.type === 'image' ? generateCompose(config) : undefined;
   if (existsSync(yamlPath)) {
-    throw new ProjectConfigError(`托管目录已有 deploy.yaml，拒绝覆盖: ${yamlPath}`, 'name');
+    // T3#5：覆盖护栏冲突在目标路径而非 name 字段——field 分类 'name'→'path'（field 语义=出问题的字段）
+    throw new ProjectConfigError(`托管目录已有 deploy.yaml，拒绝覆盖: ${yamlPath}`, 'path');
   }
   if (composeText !== undefined && existsSync(composePath) && !hasComposeMarker(readFileSync(composePath, 'utf-8'))) {
     throw new ProjectConfigError(
       `托管目录已有非 deploy-cli 生成的 ${DEFAULT_COMPOSE_FILE}（缺 marker 头 "${COMPOSE_MARKER}"），拒绝覆盖: ${composePath}`,
+      'path',
     );
   }
   // 注册冲突预检先于写盘：同名/同路径项目已注册时不留半成品
@@ -300,8 +302,17 @@ export function createManagedProject(input: {
   mkdirSync(dir, { recursive: true });
   saveProject(dir, config);
   if (composeText !== undefined) writeFileSync(composePath, composeText, 'utf-8');
-  // 自动注册（创建向导建好即可 project list/deploy）；addProject 复检同名/同路径
-  saveConfig(addProject(loadConfig(), dir));
+  // 自动注册（创建向导建好即可 project list/deploy）；addProject 复检同名/同路径。
+  // T3#5：注册（saveConfig）失败时托管文件已落盘——报错必须带半成品提示与补救指引，不得静默丢线索
+  try {
+    saveConfig(addProject(loadConfig(), dir));
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `托管项目文件已写入 ${dir} 但注册 config.json 失败（半成品）: ${reason}；` +
+        `可执行 deploy-cli project add ${dir} 补注册，或删除该目录后重试`,
+    );
+  }
 
   return { dir, config };
 }

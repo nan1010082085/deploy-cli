@@ -117,16 +117,29 @@ function execFailure(cmd: string, args: string[], result: ExecResult, note?: str
 }
 
 /**
- * 回滚单项守护（R13）：逐项执行，单项失败记 stderr 继续恢复其余项；回滚自身绝不抛错——
+ * 回滚单项守护（R13）：逐项执行，单项失败记日志继续恢复其余项；回滚自身绝不抛错——
  * 不得让回滚异常掩盖 nginx -t / 写盘段的原始错误。
+ * 日志走可注入 sink（M3 递延 #3，对齐 T2#4 loadConfig 模式）：缺省 console.error，测试/上层可接管。
  */
-function guardedRestore(items: Array<{ what: string; fn: () => void }>): void {
+function guardedRestore(items: Array<{ what: string; fn: () => void }>, log: (line: string) => void): void {
   for (const item of items) {
     try {
       item.fn();
     } catch (error) {
-      console.error(`[nginx] 回滚 ${item.what} 失败: ${error instanceof Error ? error.message : String(error)}`);
+      log(`[nginx] 回滚 ${item.what} 失败: ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+}
+
+/**
+ * 成功路径末尾备份清理守护（M3 递延 #8，guardedRestore 同款）：站点已删/已生效 + reload 已成，
+ * .bak 清理失败只记日志绝不抛——不得让清理异常推翻已成功的操作。
+ */
+function guardedCleanup(what: string, fn: () => void, log: (line: string) => void): void {
+  try {
+    fn();
+  } catch (error) {
+    log(`[nginx] 清理 ${what} 失败: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
@@ -195,7 +208,11 @@ export function renderServerBlock(spec: NginxSiteSpec): string {
   return renderBlock(spec, spec.ssl !== 'none');
 }
 
-export function createNginx(runner: Runner = run, paths?: { sitesAvailable: string; sitesEnabled?: string }): NginxApi {
+export function createNginx(
+  runner: Runner = run,
+  paths?: { sitesAvailable: string; sitesEnabled?: string },
+  log: (line: string) => void = (line) => console.error(line),
+): NginxApi {
   // 显式 paths 优先；缺省按 resolveNginxPaths 探测（sites 模式 ↔ conf.d 模式）
   const resolved = paths ?? resolveNginxPaths();
   const sitesAvailable = resolved.sitesAvailable;
@@ -221,13 +238,16 @@ export function createNginx(runner: Runner = run, paths?: { sitesAvailable: stri
     // 仅移除本次新建的软链；既有站点的软链属于原配置，回滚时不得触碰
     const linkCreated = link ? !pathExists(link) : false;
 
-    /** 统一回滚：恢复/清除 conf、软链、.new 临时文件（R13：逐项守护，单项失败记 stderr 继续，回滚不抛） */
+    /** 统一回滚：恢复/清除 conf、软链、.new 临时文件（R13：逐项守护，单项失败记日志继续，回滚不抛） */
     const rollback = (): void => {
-      guardedRestore([
-        { what: '站点 conf', fn: () => { if (existed) renameSync(bak, conf); else if (pathExists(conf)) unlinkSync(conf); } },
-        { what: '软链', fn: () => { if (link && linkCreated && pathExists(link)) unlinkSync(link); } },
-        { what: '临时文件', fn: () => { if (pathExists(tmp)) unlinkSync(tmp); } },
-      ]);
+      guardedRestore(
+        [
+          { what: '站点 conf', fn: () => { if (existed) renameSync(bak, conf); else if (pathExists(conf)) unlinkSync(conf); } },
+          { what: '软链', fn: () => { if (link && linkCreated && pathExists(link)) unlinkSync(link); } },
+          { what: '临时文件', fn: () => { if (pathExists(tmp)) unlinkSync(tmp); } },
+        ],
+        log,
+      );
     };
 
     try {
@@ -267,7 +287,8 @@ export function createNginx(runner: Runner = run, paths?: { sitesAvailable: stri
     if (reload.code !== 0) {
       throw execFailure('nginx', ['-s', 'reload'], reload, reloadNote);
     }
-    if (existed) unlinkSync(bak);
+    // 成功路径末尾 .bak 清理纳入守护（M3 递延 #8）：站点已生效 + reload 已成，清理失败不得推翻结果
+    if (existed) guardedCleanup(`备份 ${bak}`, () => unlinkSync(bak), log);
   }
 
   async function requestCert(domain: string): Promise<{ tool: 'acme.sh' | 'certbot'; certPath: string; keyPath: string }> {
@@ -355,10 +376,13 @@ export function createNginx(runner: Runner = run, paths?: { sitesAvailable: stri
        * 回滚自身绝不抛错；软链仅在缺失时重建（unlink 失败的半删场景下软链仍在，不得 EEXIST 二次伤害）。
        */
       const rollback = (): void => {
-        guardedRestore([
-          { what: '站点 conf', fn: () => renameSync(bak, conf) },
-          { what: '软链', fn: () => { if (link && hadLink && !pathExists(link)) symlinkSync(conf, link); } },
-        ]);
+        guardedRestore(
+          [
+            { what: '站点 conf', fn: () => renameSync(bak, conf) },
+            { what: '软链', fn: () => { if (link && hadLink && !pathExists(link)) symlinkSync(conf, link); } },
+          ],
+          log,
+        );
       };
 
       // 写盘段（rename/unlink）纳入同一 try/rollback（R13）：段内任一 fs 失败即整体恢复，不得半删
@@ -393,7 +417,8 @@ export function createNginx(runner: Runner = run, paths?: { sitesAvailable: stri
       if (reload.code !== 0) {
         throw execFailure('nginx', ['-s', 'reload'], reload, reloadNote);
       }
-      unlinkSync(bak);
+      // 成功路径末尾 .bak 清理纳入守护（M3 递延 #8）：站点已删 + reload 已成，清理失败不得推翻结果
+      guardedCleanup(`备份 ${bak}`, () => unlinkSync(bak), log);
     },
 
     async listSites() {

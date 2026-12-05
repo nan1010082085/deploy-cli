@@ -101,8 +101,11 @@ export function useHealth(opts: UseHealthOpts = {}): UseHealthReturn {
     let projects: RegisteredProject[];
     try {
       projects = listProjects(opts.load ? opts.load() : loadConfig());
+      if (my !== seq) return; // 过期刷新：load 抛错/成功均不得回写（T5#4 seq 判定）
       error.value = undefined;
     } catch (err) {
+      // T5#4：抛错分支同过 seq 判定——过期刷新的异常不得清空 rows/覆盖 error
+      if (my !== seq) return;
       rows.value = [];
       error.value = err instanceof Error ? err.message : String(err);
       return;

@@ -297,6 +297,40 @@ describe('tui/useWizard 预览内容', () => {
       vi.resetModules();
     }
   });
+
+  it('T6#2 逐字 parity 补型：compose 型与 static 型预览文本同落盘 deploy.yaml 逐字一致', async () => {
+    const home = mkdtempSync(resolve(tmpdir(), 'deploy-cli-test-home-'));
+    vi.stubEnv('HOME', home);
+    vi.resetModules();
+    try {
+      const { useWizard: freshWizard } = await import('../../src/tui/composables/useWizard');
+
+      // compose 型（compose 闸注入就位：parity 只验预览↔落盘，就位语义另有锚）
+      const w1 = freshWizard({ composeExists: () => true });
+      enterForm(w1, 0); // TYPE_OPTIONS[0] = compose
+      fillFields(w1, ['deploy-cli-test-web', 'web, worker', '', '', 'none']);
+      w1.handleKey('enter');
+      const preview1 = w1.previewYaml.value;
+      w1.handleKey('enter');
+      w1.confirm();
+      expect(w1.created.value).toBeDefined();
+      expect(readFileSync(resolve(w1.created.value!.dir, 'deploy.yaml'), 'utf-8')).toBe(preview1);
+
+      // static 型
+      const w2 = freshWizard({});
+      enterForm(w2, 2); // TYPE_OPTIONS[2] = static
+      fillFields(w2, ['deploy-cli-test-site', '/var/www/deploy-cli-test-site', '', 'none']);
+      w2.handleKey('enter');
+      const preview2 = w2.previewYaml.value;
+      w2.handleKey('enter');
+      w2.confirm();
+      expect(w2.created.value).toBeDefined();
+      expect(readFileSync(resolve(w2.created.value!.dir, 'deploy.yaml'), 'utf-8')).toBe(preview2);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
 });
 
 describe('tui/useWizard compose 引导闸（concern④）', () => {

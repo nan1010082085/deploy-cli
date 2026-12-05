@@ -783,3 +783,99 @@ describe('core/nginx requestCert 证书探测引号（R13 Minor 2）', () => {
     expect(probe?.args[1]).toBe('test -f "/root/.acme.sh/*.deploy-cli-test.pyflow.icu/fullchain.cer"');
   });
 });
+
+describe('core/nginx 回滚守护可注入 sink（M3 递延 #3）', () => {
+  it('guardedRestore 失败行进注入 sink、不打裸 console.error；缺省 sink 仍走 console.error', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    writeFileSync(join(sitesAvailable, 'deploy-cli-x.conf'), 'SITE', 'utf-8');
+    // sites-available 只读：写盘段 renameSync 必抛，回滚首项（无 bak 可恢复）也必失败 → 触发守护日志
+    chmodSync(sitesAvailable, 0o555);
+    const { runner } = fakeRunner();
+    const sinkLines: string[] = [];
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled }, (line) => sinkLines.push(line));
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    let caught: unknown;
+    let errCalls = -1;
+    try {
+      await nginx.removeSite('x');
+    } catch (error) {
+      caught = error;
+    } finally {
+      errCalls = errSpy.mock.calls.length;
+      errSpy.mockRestore();
+      chmodSync(sitesAvailable, 0o755);
+    }
+
+    // 原始错误照抛（EACCES），失败行进注入 sink、零裸 console.error
+    expect((caught as Error).message).toMatch(/EACCES|permission denied/i);
+    expect(sinkLines.length).toBeGreaterThan(0);
+    expect(sinkLines[0]).toContain('回滚');
+    expect(errCalls).toBe(0);
+    expect(readConf(sitesAvailable, 'deploy-cli-x.conf')).toBe('SITE');
+  });
+
+  it('缺省 sink（不传）：守护失败行仍上 console.error（T2#4 loadConfig 同款缺省口径）', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    writeFileSync(join(sitesAvailable, 'deploy-cli-x.conf'), 'SITE', 'utf-8');
+    chmodSync(sitesAvailable, 0o555);
+    const { runner } = fakeRunner();
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled });
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    let errLines = 0;
+    try {
+      await expect(nginx.removeSite('x')).rejects.toThrow();
+    } finally {
+      errLines = errSpy.mock.calls.length;
+      errSpy.mockRestore();
+      chmodSync(sitesAvailable, 0o755);
+    }
+    expect(errLines).toBeGreaterThan(0);
+  });
+});
+
+describe('core/nginx 成功路径备份清理守护（M3 递延 #8）', () => {
+  it('removeSite 成功路径末尾 unlinkSync(bak) 失败不抛（站点已删+reload 已成），失败行进 sink', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    writeFileSync(join(sitesAvailable, 'deploy-cli-x.conf'), 'SITE', 'utf-8');
+    // reload 成功后把目录改只读 → 末尾 unlinkSync(.bak) 必抛 EACCES（守护目标）
+    const { runner } = fakeRunner((_cmd, args) => {
+      if (args[0] === '-s') chmodSync(sitesAvailable, 0o555);
+      return { code: 0, stdout: '', stderr: '' };
+    });
+    const sinkLines: string[] = [];
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled }, (line) => sinkLines.push(line));
+
+    try {
+      // 关键断言：resolve 而非 reject——清理失败不得推翻已成功的删除
+      await expect(nginx.removeSite('x')).resolves.toBeUndefined();
+    } finally {
+      chmodSync(sitesAvailable, 0o755);
+    }
+
+    // 站点确实已删（conf 已挪走）、清理失败进 sink 有迹可查
+    expect(existsSync(join(sitesAvailable, 'deploy-cli-x.conf'))).toBe(false);
+    expect(sinkLines.length).toBeGreaterThan(0);
+    expect(sinkLines[0]).toContain('.bak');
+  });
+
+  it('writeSite 同款末尾 unlinkSync(bak) 失败不抛（applySite 已生效+reload 已成，triage 注历史同款）', async () => {
+    const { sitesAvailable, sitesEnabled } = tmpNginxDirs();
+    writeFileSync(join(sitesAvailable, 'deploy-cli-x.conf'), 'OLD', 'utf-8');
+    const { runner } = fakeRunner((_cmd, args) => {
+      if (args[0] === '-s') chmodSync(sitesAvailable, 0o555);
+      return { code: 0, stdout: '', stderr: '' };
+    });
+    const sinkLines: string[] = [];
+    const nginx = createNginx(runner, { sitesAvailable, sitesEnabled }, (line) => sinkLines.push(line));
+
+    try {
+      await expect(nginx.applySite(STATIC_SPEC)).resolves.toBeUndefined();
+    } finally {
+      chmodSync(sitesAvailable, 0o755);
+    }
+    expect(readConf(sitesAvailable, 'deploy-cli-x.conf')).toContain('server_name example.com');
+    expect(sinkLines.length).toBeGreaterThan(0);
+  });
+});

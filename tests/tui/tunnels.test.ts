@@ -7,6 +7,7 @@ import TunnelsPanel from '../../src/tui/components/TunnelsPanel.vue';
 import { useTunnels } from '../../src/tui/composables/useTunnels';
 import { useLogs } from '../../src/tui/composables/useLogs';
 import type { TunnelEvent, TunnelManager, TunnelStatus } from '../../src/core/tunnel';
+import { createTunnelManager } from '../../src/core/tunnel';
 import type { AppConfig, TunnelState } from '../../src/types';
 
 // ---------- 公共测试夹具：fake TunnelManager（合同=core/tunnel.ts 注释） ----------
@@ -298,6 +299,30 @@ describe('tui/useTunnels 隧道数据面', () => {
 
     cleanup();
     expect(fake.calls.stopAll).toBe(1);
+  });
+
+  it('R25 锚：refresh() 重读 states——会话内新增隧道即刻可见（不需重启 TUI）', () => {
+    // 可变配置（模拟会话内编辑 config.json 新增隧道）+ 真 manager（states 操作时重读 R24）
+    const cfg: AppConfig = {
+      servers: [{ name: 'srv', host: '10.0.0.1', port: 22, username: 'root', password: 'pw' }],
+      tunnels: [],
+      projects: [],
+    };
+    const { tunnels, refresh } = useTunnels({ load: () => cfg, manager: createTunnelManager(() => cfg) });
+    expect(tunnels.value).toEqual([]);
+
+    // 会话内新增隧道（config.json 被外部改写等价）
+    cfg.tunnels.push({
+      name: 'deploy-cli-test-new',
+      server: 'srv',
+      localPort: 18080,
+      remoteHost: '127.0.0.1',
+      remotePort: 80,
+      autoStart: false,
+    });
+    refresh();
+
+    expect(tunnels.value.map((t) => t.name)).toEqual(['deploy-cli-test-new']);
   });
 });
 

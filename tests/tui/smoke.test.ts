@@ -288,4 +288,40 @@ describe('tui App 键位交互冒烟（test host bridge）', () => {
     await bridge.writeInput('q');
     await app.waitUntilExit();
   });
+
+  it('R25 锚：会话内新增隧道→切到 Tunnels 面板即可见（面板切换刷新，不需重启 TUI）', async () => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    let frame = '';
+    const bridge = createTestHostBridge({ onFrame: (f) => (frame = f.dynamic) });
+    const app = createApp(App);
+    let exited = false;
+    void app.waitUntilExit().then(() => (exited = true));
+    bridge.mount(app, { stdin, stdout, color: false });
+    await app.waitUntilRenderFlush();
+
+    // 会话内新增隧道（等价 config.json 被外部改写）——创建前 config 无任何隧道
+    mockConfig.current.tunnels = [
+      {
+        name: 'deploy-cli-test-new',
+        server: 'srv',
+        localPort: 18080,
+        remoteHost: '127.0.0.1',
+        remotePort: 80,
+        autoStart: false,
+      },
+    ] as never;
+    try {
+      await bridge.writeInput('5'); // 切 Tunnels 面板 → 刷新即见
+      await app.waitUntilRenderFlush();
+      expect(frame).toContain('deploy-cli-test-new');
+      expect(frame).toContain('18080'); // 端口映射同渲染
+    } finally {
+      mockConfig.current.tunnels = [];
+    }
+
+    await bridge.writeInput('q');
+    await app.waitUntilExit();
+    expect(exited).toBe(true);
+  });
 });

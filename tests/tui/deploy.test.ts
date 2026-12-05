@@ -12,6 +12,7 @@ import {
   type StepVm,
 } from '../../src/tui/composables/useDeployRun';
 import DeployPanel from '../../src/tui/components/DeployPanel.vue';
+import { LOGS_LIMIT } from '../../src/tui/composables/useLogs';
 import type { DeployEvent, DeployOptions, DeployResult, StepName } from '../../src/core/deploy';
 import type { DeployYaml } from '../../src/core/types';
 import type { AppConfig } from '../../src/types';
@@ -186,6 +187,23 @@ describe('tui/useDeployRun 步骤事件映射（R10 含 post）', () => {
     await w.start('deploy-cli-test'); // 坏配置（type 非法）
     expect(runs).toBe(0);
     expect(w.steps.value.every((s) => s.status === 'pending')).toBe(true);
+  });
+
+  it(`Rec 5：lines 环形截断 LOGS_LIMIT 行——超出丢最旧、保最新（防长部署无界增长）`, async () => {
+    const dir = tmpProject('name: deploy-cli-test\ntype: image\nimage: nginx:alpine\n');
+    // 超上限 50 行的事件流（start 事件进 lines 且带行文，行文可辨识序号）
+    const events: DeployEvent[] = [];
+    for (let i = 0; i < LOGS_LIMIT + 50; i++) events.push(ev('update', 'start', `line-${i}`));
+    const { run } = fakeRun(events, { ok: true });
+    const w = useDeployRun({ load: () => configWith({ name: 'deploy-cli-test', path: dir }), run });
+
+    await w.start('deploy-cli-test');
+
+    expect(w.lines.value.length).toBe(LOGS_LIMIT);
+    // 丢最旧（line-0..49 不在）、保最新（末行=line-2049）
+    expect(w.lines.value[0]).toBe('[update] line-50');
+    expect(w.lines.value[w.lines.value.length - 1]).toBe(`[update] line-${LOGS_LIMIT + 49}`);
+    expect(w.lines.value).not.toContain('[update] line-0');
   });
 });
 

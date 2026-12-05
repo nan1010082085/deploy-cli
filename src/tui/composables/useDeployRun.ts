@@ -3,7 +3,7 @@ import { expandPath, loadConfig } from '../../core/config';
 import { listProjects } from '../../core/project';
 import { runDeploy, type DeployEvent, type DeployResult, type StepName } from '../../core/deploy';
 import type { AppConfig } from '../../types';
-import { useLogs } from './useLogs';
+import { useLogs, LOGS_LIMIT } from './useLogs';
 
 /** 流水线步骤条顺序（R10）：update→pre→build→up→nginx→health→post，与 core StepName 一一对应 */
 export const DEPLOY_STEPS: readonly StepName[] = ['update', 'pre', 'build', 'up', 'nginx', 'health', 'post'];
@@ -84,6 +84,8 @@ export function useDeployRun(opts: UseDeployRunOpts = {}): UseDeployRunReturn {
   function onEvent(e: DeployEvent): void {
     const line = formatEvent(e);
     lines.value.push(line);
+    // 环形截断（Rec 5，LOGS_LIMIT 同款）：长部署日志流无上限会撑爆内存/渲染，只丢最旧行
+    if (lines.value.length > LOGS_LIMIT) lines.value.splice(0, lines.value.length - LOGS_LIMIT);
     const vm = steps.value.find((s) => s.key === e.step);
     if (e.status === 'start') {
       if (vm) vm.status = 'running';

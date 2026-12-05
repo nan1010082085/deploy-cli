@@ -41,6 +41,11 @@ export const OVERLAY_KEY_HINTS = {
 /**
  * 键名归一（R16 事件模型，面板/弹窗共用）：text 事件取 text、key 事件取 character ?? name。
  * 多字符文本（粘贴/连打）与 paste 不归一，防误触；命名键（enter/escape/up…）原样返回 name。
+ * 粘贴语义（T4#3 注释补全，热键侧+输入侧同源）：
+ * - 热键侧：多字符 text/paste 归一为 undefined——不触发热键（防整段粘贴误按 q/x 等）；
+ * - 输入侧：表单/参数框同样只吃单字符（name.length===1 分支插入），成串粘贴在此被丢弃、
+ *   逐字符输入不受影响（tmux send-keys 须逐字送达）；弹窗输入框如需整段粘贴能力须自行
+ *   取 event.text 全文（ScriptsPanel 传参框即此口径，见其 char 提取注释）。
  */
 export function keyName(event: TuiInputEvent): string | undefined {
   if (event.type === 'text') return event.text.length === 1 ? event.text : undefined;
