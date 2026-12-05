@@ -1,6 +1,6 @@
 {
   "name": "@dongnanyang/deploy-cli",
-  "version": "1.0.0-rc.2",
+  "version": "1.0.0",
   "description": "部署 CLI：Docker/nginx/项目部署的终端 TUI 与 CLI",
   "type": "module",
   "main": "./dist/api.js",
