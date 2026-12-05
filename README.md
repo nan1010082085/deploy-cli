@@ -71,7 +71,7 @@ deploy-cli
 - **`deploy <project>`**：非交互环境（无 TTY）必须加 `--yes` 显式确认；`--no-nginx` 跳过 nginx 步骤。`deploy` 不支持 `--no-ssl`（nginx 步按 `deploy.yaml` 的 `nginx.ssl` 执行），HTTP-only 请用 `deploy-cli nginx apply <project> --no-ssl`
 - **`nginx apply <project> [--no-ssl]`**：写入 `deploy-cli-<slug>.conf` 并启用（`nginx -t` 校验 + reload，失败自动回滚）；`--no-ssl` 强制 HTTP
 - **`ps --project <项目名>`**：按注册表项目过滤容器（deploy-cli 归属 label + `deploy.yaml` 的 `services` 口径，精确名回退）
-- **`status`**：输出 `NAME / CONTAINERS / HTTP / NGINX` 三列聚合（运行中/总数容器、healthUrl 探测、站点 conf 在位）
+- **`status`**：输出 `NAME / CONTAINERS / HTTP / NGINX` 四列（NAME 为行标 + CONTAINERS/HTTP/NGINX 三列聚合：运行中/总数容器、healthUrl 探测、站点 conf 在位）
 
 ## deploy.yaml 参考
 

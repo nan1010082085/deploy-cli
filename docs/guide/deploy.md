@@ -93,7 +93,7 @@ deploy-cli status           # 全部项目
 deploy-cli status my-app    # 指定项目
 ```
 
-输出 `NAME / CONTAINERS / HTTP / NGINX` 三列聚合：
+输出 `NAME / CONTAINERS / HTTP / NGINX` 四列（NAME 为行标 + CONTAINERS/HTTP/NGINX 三列聚合）：
 
 | 列 | 含义 |
 |----|------|
