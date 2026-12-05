@@ -235,10 +235,18 @@ case "$loc80" in
   "https://pyflow.icu${PATH_BASE}"*) : ;;
   *) echo "HTTP 重定向目标异常: ${loc80}" >&2; exit 1 ;;
 esac
-# 回环 443（--resolve 127.0.0.1）：真实服务路径，严格 TLS 验书
-for path in ${PATH_BASE} ${PATH_BASE}guide/deploy.html; do
+# 回环 443（--resolve 127.0.0.1）：真实服务路径，严格 TLS 验书；遍历远端 dist 全部页面（各页 200）
+pages="$(find "$REMOTE_DIST" -name '*.html' | sort)"
+[ -n "$pages" ] || { echo "远端无页面文件: $REMOTE_DIST" >&2; exit 1; }
+for f in $pages; do
+  rel="${f#"$REMOTE_DIST"/}"
+  case "$rel" in
+    index.html) path="${PATH_BASE}" ;;
+    */index.html) path="${PATH_BASE}${rel%index.html}" ;;
+    *) path="${PATH_BASE}${rel}" ;;
+  esac
   code="$(curl -s -o /dev/null -w '%{http_code}' --resolve pyflow.icu:443:127.0.0.1 "https://pyflow.icu${path}")"
-  echo "[回环] https://pyflow.icu${path}（127.0.0.1:443）-> ${code}"
+  echo "[回环] https://pyflow.icu${path} -> ${code}"
   [ "$code" = "200" ] || { echo "回环验证失败: ${path} 返回 ${code}" >&2; exit 1; }
 done
 # base 防回退锚：资源必须挂 /deploy-cli/assets/，不得回到域名根 /assets/
