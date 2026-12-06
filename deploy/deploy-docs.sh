@@ -13,10 +13,10 @@
 #     脚本前后 sha256 校验逐字节一致，不一致即还原+报错
 #
 # 幂等（可重复执行）:
-#   - include 文件内容不变不重写（cmp 判定，mv 原子落盘）
+#   - conf 恒一份由本脚本管理：内容不变不重写（cmp 判定），内容变更原子覆盖（目标目录内 mktemp + mv，同文件系统 rename）
 #   - 共享 conf include 行已存在 → 跳过写入（不重复加行、不 reload）
 #   - 子域名残留（conf / 项目注册 / deploy.yaml）已清 → 各自跳过
-# 失败输出: 任一步失败打印该步 stderr 摘要（末 20 行）后退出，不留半成品
+# 失败输出: 任一步失败打印该步 stderr 摘要（末 20 行）后退出；失败即停可重跑收敛；回退见下
 # 回退: 服务器执行
 #   sed -i '\|include /etc/nginx/includes/deploy-cli.conf;|d' /etc/nginx/sites-available/pyflow
 #   rm -f /etc/nginx/includes/deploy-cli.conf && nginx -t && nginx -s reload
@@ -126,8 +126,9 @@ snapshot_protected() {
 }
 snapshot_protected > "$GUARD_DIR/protected.before"
 
-# —— 自有命名空间 include 文件：内容不变不重写（cmp 判定 + mv 原子落盘）——
-tmp="$(mktemp)"
+# —— 自有命名空间 include 文件：内容不变不重写（cmp 判定）；内容变更原子覆盖 ——
+# 临时文件建在目标目录内（同文件系统 rename 原子），消跨文件系统 mv 的非原子截断窗口
+tmp="$(mktemp "$(dirname "$INCLUDES_FILE")/.deploy-cli.conf.XXXXXX")"
 cat > "$tmp" <<CONF
 # ==================== Deploy CLI ====================
 
@@ -156,10 +157,13 @@ else
     exit 1
   }
   cp "$SHARED_CONF" "$GUARD_DIR/pyflow.bak"
+  # 目标目录内 mktemp + mv（同文件系统 rename 原子）；mktemp 落 600，恢复 conf 原 644 位
+  tmp_shared="$(mktemp "$(dirname "$SHARED_CONF")/.pyflow.XXXXXX")"
   awk -v anchor="$INCLUDE_ANCHOR" -v line="    include /etc/nginx/includes/deploy-cli.conf;" \
     '{print} index($0, anchor) && !done {print line; done=1}' \
-    "$SHARED_CONF" > "$GUARD_DIR/pyflow.new"
-  mv "$GUARD_DIR/pyflow.new" "$SHARED_CONF"
+    "$SHARED_CONF" > "$tmp_shared"
+  chmod 644 "$tmp_shared"
+  mv "$tmp_shared" "$SHARED_CONF"
 
   added="$(diff "$GUARD_DIR/pyflow.bak" "$SHARED_CONF" | grep -c '^>' || true)"
   removed="$(diff "$GUARD_DIR/pyflow.bak" "$SHARED_CONF" | grep -c '^<' || true)"

@@ -116,4 +116,4 @@ deploy-cli logs my-app --follow            # 持续跟随（Ctrl-C 退出）
 - `ps --project` 的归属口径：deploy-cli 归属 label 优先匹配（精确名回退），再按 `deploy.yaml` 的 `services` 过滤（缺省=全部）
 - `logs` 的 stderr 行输出到 stderr
 
-TUI Containers 面板同样支持 `l`（跟随日志）、`r`/`s`/`x`（重启/停止/删除，均需确认，删除带 force），见 [快捷键](./shortcuts.md)。
+TUI Containers 面板同样支持 `l`（跟随日志，跟随中再按 `l` 停止）、`r`/`s`/`x`（重启/停止/删除，均需确认，删除带 force），见 [快捷键](./shortcuts.md)。

@@ -60,7 +60,7 @@ deploy-cli
 | 命令 | 用途 | 详见 |
 |------|------|------|
 | `deploy-cli` / `tui` / `--tui-next` | 启动交互式 TUI（三者同义） | [快捷键](./shortcuts.md) |
-| `deploy-cli doctor` | 环境自检（无参数） | 本页「退出码」 |
+| `deploy-cli doctor` | 环境自检（无参数） | 本页「首次运行」 |
 | `deploy-cli ps [--all] [--project <项目名>]` | 列出容器 | [部署](./deploy.md) |
 | `deploy-cli logs <容器名> [--tail <行数>] [--follow]` | 查看容器日志 | [部署](./deploy.md) |
 | `deploy-cli project <list\|add\|remove>` | 项目注册表管理 | [配置说明](./config.md) |
@@ -70,6 +70,8 @@ deploy-cli
 | `deploy-cli --version` / `-V` | 输出版本号 | — |
 
 各子命令 `-h` / `--help` 输出用法与示例（`doctor` 除外，直接执行自检）。
+
+命令成功（exit 0）但 stderr 有输出时（如 `nginx -t` 的提示行），stderr 末几行会以警告级回放，不静默吞掉。
 
 ### TUI 入口
 

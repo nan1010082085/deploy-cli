@@ -51,13 +51,15 @@ deploy-cli
 | `deploy-cli doctor` | 环境自检（无参数） | `deploy-cli doctor` |
 | `deploy-cli ps [--all] [--project <项目名>]` | 列出容器（`--all` 含已停止） | `deploy-cli ps --project my-app` |
 | `deploy-cli logs <容器名> [--tail <行数>] [--follow]` | 查看容器日志 | `deploy-cli logs my-app --tail 50` |
-| `deploy-cli project <list\|add\|remove>` | 项目注册表管理 | `deploy-cli project add ~/my-app` |
+| `deploy-cli project <list\|add\|remove>` | 项目注册表管理（`list --json` 输出结构化 JSON） | `deploy-cli project add ~/my-app` |
 | `deploy-cli nginx <apply\|remove\|list>` | 站点配置管理 | `deploy-cli nginx apply my-app` |
 | `deploy-cli deploy <project> [--yes] [--no-nginx]` | 执行部署流水线 | `deploy-cli deploy my-app --yes` |
 | `deploy-cli status [project]` | 项目健康状态聚合 | `deploy-cli status` |
 | `deploy-cli --version` / `-V` | 输出版本号 | `deploy-cli --version` |
 
 各子命令 `-h` / `--help` 输出用法与示例（`doctor` 除外，直接执行自检）。
+
+命令成功（exit 0）但 stderr 有输出时（如 `nginx -t` 的提示行），stderr 末几行会以警告级回放，不静默吞掉。
 
 ### 退出码
 
@@ -175,7 +177,7 @@ deploy-cli        # 启动 TUI（tui / --tui-next 同义）
 | Projects | `r` | 打开脚本浮层（该项目 `deploy/` 目录） |
 | Projects | `f` | 刷新 |
 | Containers | `j`/`k` | 上下选择 |
-| Containers | `l` | 查看容器日志（跟随，输出进 Output） |
+| Containers | `l` | 查看容器日志（跟随，输出进 Output；再按 `l` 停止跟随） |
 | Containers | `r`/`s`/`x` | 重启/停止/删除（均需确认；删除带 force） |
 | Containers | `f` | 刷新 |
 | Deploy | — | 只读步骤流（Projects 按 `d` 发起） |

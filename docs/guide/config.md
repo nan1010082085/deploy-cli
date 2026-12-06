@@ -96,6 +96,7 @@ Deploy CLI 有两层配置：
 
 ```bash
 deploy-cli project list            # 列出已注册项目（NAME/PATH/TYPE/ERROR）
+deploy-cli project list --json     # 同上，输出结构化 JSON（name/path/type/error，坏配置 type=null）
 deploy-cli project add ~/my-app    # 读取 <path>/deploy.yaml 并注册
 deploy-cli project remove my-app   # 注销
 ```
