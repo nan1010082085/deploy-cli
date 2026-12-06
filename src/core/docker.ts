@@ -23,7 +23,8 @@ export type DockerOnLine = (l: string, stream?: 'stdout' | 'stderr') => void;
 
 export interface DockerApi {
   listContainers(o?: { all?: boolean; name?: string }): Promise<ContainerInfo[]>;
-  logs(idOrName: string, o?: { tail?: number; follow?: boolean; onLine?: DockerOnLine }): Promise<ExecResult>;
+  /** signal（polish #7，只增不破）：abort 停止跟随（杀 docker logs 进程树，以 code 130 落定） */
+  logs(idOrName: string, o?: { tail?: number; follow?: boolean; onLine?: DockerOnLine; signal?: AbortSignal }): Promise<ExecResult>;
   composeUp(cwd: string, composeFile: string, o?: { build?: boolean; onLine?: DockerOnLine }): Promise<ExecResult>;
   composeDown(cwd: string, composeFile: string, o?: { onLine?: DockerOnLine }): Promise<ExecResult>;
   composeBuild(cwd: string, composeFile: string, o?: { onLine?: DockerOnLine }): Promise<ExecResult>;
@@ -102,9 +103,10 @@ export function createDocker(runner: Runner = run): DockerApi {
     },
 
     async logs(idOrName, o) {
-      // --follow 流式长连不挂超时（F5 明文豁免），其余同 600s 档
+      // --follow 流式长连不挂超时（F5 明文豁免），其余同 600s 档；signal 透传给 runner（跟随可中止）
       return await runner('docker', logsArgs(idOrName, o), {
         onLine: adaptOnLine(o?.onLine),
+        signal: o?.signal,
         ...(o?.follow ? {} : { timeoutMs: DOCKER_TIMEOUT_MS }),
       });
     },

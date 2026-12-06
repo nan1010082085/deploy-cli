@@ -236,6 +236,35 @@ describe('tui/useContainers 容器列表/动作/日志跟随', () => {
     await first;
     expect(following.value).toBeUndefined();
   });
+
+  it('stopFollowLogs 停止跟随：abort 贯穿 docker.logs（signal 只增不破），following 清空且不误报中断错误', async () => {
+    useLogs().clear();
+    let seenSignal: AbortSignal | undefined;
+    const docker = fakeDocker({
+      logs(_idOrName, o) {
+        seenSignal = o?.signal;
+        // 长连跟随：abort 时以 code 130 落定（core/exec 的 abort 语义）
+        return new Promise<ExecResult>((resolve) => {
+          o?.signal?.addEventListener('abort', () => resolve({ code: 130, stdout: '', stderr: '' }), { once: true });
+        });
+      },
+    });
+    const { followLogs, stopFollowLogs, following } = useContainers({ docker });
+
+    const first = followLogs('web-1');
+    await nextTick();
+    expect(following.value).toBe('web-1');
+
+    stopFollowLogs();
+    await first;
+
+    expect(seenSignal?.aborted).toBe(true);
+    expect(following.value).toBeUndefined();
+    const entries = useLogs().logs.value.map((l) => [l.level, l.message]);
+    expect(entries).toContainEqual(['info', '已停止跟随容器日志: web-1']);
+    // 停止是用户主动动作，不得报「跟随中断/失败」错误
+    expect(entries.filter(([level]) => level === 'error')).toEqual([]);
+  });
 });
 
 // ---------- useHealth（Task 5：Status 聚合 + T2#10 单行降级 UI 面） ----------
@@ -639,6 +668,25 @@ describe('tui/StatusPanel', () => {
     // 键位面不动：无 j/k 选中/滚动语义（写 j 不推进窗口），仅 f 刷新
     await write('j');
     expect(frame()).not.toContain('proj-12');
+  });
+
+  it('窗口容量按渲染行计：error 降级行含详情行计入容量，多项目同错不溢出 80x24', async () => {
+    // 8 个同错项目 = 16 渲染行（行 + 降级详情行各 1），窗口容量 12 → 只渲染前 6 个项目的 12 行
+    const rows: HealthRowVm[] = Array.from({ length: 8 }, (_, i) => ({
+      name: `proj-${String(i).padStart(2, '0')}`,
+      containers: '配置不可用',
+      http: '-',
+      nginx: '-',
+      error: `项目配置不可用: proj-${String(i).padStart(2, '0')}: 读取 deploy.yaml 失败`,
+    }));
+    const { frame } = await mountWithProps(StatusPanel, { rows });
+    const out = frame();
+
+    // 前 6 个项目（行+详情 12 渲染行）完整渲染；第 7 个项目（行与详情）不得出现
+    expect(out).toContain('proj-05');
+    expect(out).not.toContain('proj-06');
+    // 截断提示按渲染行报数：16 - 12 = 4 行未显示（修复前按条目数报 0，详情行撑爆 80x24）
+    expect(out).toContain('↓ 4 行未显示（只读窗口）');
   });
 });
 

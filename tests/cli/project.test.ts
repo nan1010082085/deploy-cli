@@ -79,6 +79,48 @@ describe('cli/project list', () => {
   });
 });
 
+describe('cli/project list --json', () => {
+  it('--json 输出 RegisteredProject[] 结构化 JSON（name/path/type/error）；默认 TSV 不变', async () => {
+    const goodDir = tmpProject(GOOD_YAML);
+    const badDir = mkdtempSync(resolve(tmpdir(), 'deploy-cli-test-')); // 无 deploy.yaml
+    const cfg = emptyConfig([
+      { name: 'good', path: goodDir, deployDir: 'deploy' },
+      { name: 'bad', path: badDir, deployDir: 'deploy' },
+    ]);
+    const { out, err, log, error } = capture();
+
+    const code = await project(['list', '--json'], { log, error, load: () => cfg });
+
+    expect(code).toBe(0);
+    expect(err).toEqual([]);
+    const parsed = JSON.parse(out.join('\n')) as unknown[];
+    expect(parsed).toEqual([
+      { name: 'good', path: goodDir, type: 'image', error: null },
+      { name: 'bad', path: badDir, type: null, error: expect.stringContaining('deploy.yaml') as unknown as string },
+    ]);
+
+    // 默认 TSV 锚不动：不带 --json 仍是表头+制表符行
+    const tsv = capture();
+    await project(['list'], { log: tsv.log, error: tsv.error, load: () => cfg });
+    expect(tsv.out[0]).toBe('NAME\tPATH\tTYPE\tERROR');
+  });
+
+  it('--json 拒绝多余参数，报用法错误退出 1', async () => {
+    const { err, log, error } = capture();
+
+    const code = await project(['list', '--json', 'extra'], { log, error, load: () => emptyConfig() });
+
+    expect(code).toBe(1);
+    expect(err.join('\n')).toContain('用法');
+  });
+
+  it('help 用法含 --json 说明', async () => {
+    const { out, log, error } = capture();
+    await project(['--help'], { log, error, load: () => emptyConfig() });
+    expect(out.join('\n')).toContain('--json');
+  });
+});
+
 describe('cli/project add', () => {
   it('读取 deploy.yaml 注册并保存', async () => {
     const dir = tmpProject(GOOD_YAML);

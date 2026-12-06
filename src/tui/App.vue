@@ -34,6 +34,7 @@ const {
   stop,
   remove,
   followLogs,
+  stopFollowLogs,
 } = useContainers();
 const { rows: healthRows, error: healthError, refresh: refreshHealth } = useHealth();
 const {
@@ -145,9 +146,10 @@ async function onContainerAction(action: 'restart' | 'stop' | 'remove', name: st
   }
 }
 
-/** 日志跟随：useContainers.followLogs → core onLine → useLogs → Output 面板 */
+/** 日志跟随：useContainers.followLogs → core onLine → useLogs → Output 面板；跟随中再按 l = 停止跟随（polish #7） */
 function onLogs(name: string): void {
-  void followLogs(name);
+  if (following.value !== undefined) stopFollowLogs();
+  else void followLogs(name);
 }
 
 /** Projects d → 部署执行面（useDeployRun）并切到 Deploy 面板看步骤流（T6 接线） */

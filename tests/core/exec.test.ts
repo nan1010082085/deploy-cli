@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { run, stderrSummary, execFailureMessage, ExecError } from '../../src/core/exec';
 
 describe('core/exec', () => {
@@ -149,5 +149,70 @@ describe('core/exec', () => {
     const execErr = err as ExecError;
     expect(execErr.message).toContain('deploy-cli-test-definitely-not-a-command');
     expect(execErr.result.stderr.length).toBeGreaterThan(0);
+  });
+
+  // —— 成功时 stderr 回放（polish #3）：exit 0 且 stderr 非空 → 末几行以 warn 级交可注入 sink ——
+
+  it('成功但 stderr 非空：末几行以 warn 级回放给可注入 sink，返回结构不变', async () => {
+    const warns: string[] = [];
+    const result = await run(
+      'node',
+      ['-e', 'process.stderr.write("warning: deprecated a\\nwarning: deprecated b\\n"); console.log("ok")'],
+      { warnSink: (message) => warns.push(message) },
+    );
+
+    // 返回结构不变：code/stdout/stderr 原样
+    expect(result.code).toBe(0);
+    expect(result.stdout.trim()).toBe('ok');
+    expect(result.stderr).toContain('warning: deprecated a');
+
+    // 末几行回放（warn 级 sink），一次调用
+    expect(warns).toHaveLength(1);
+    expect(warns[0]).toContain('warning: deprecated b');
+    expect(warns[0]).toContain('exit 0');
+  });
+
+  it('成功且 stderr 空：不回放；失败路径不走 warnSink（失败信息走 stderr 摘要通道）', async () => {
+    const warns: string[] = [];
+    const warnSink = (message: string) => warns.push(message);
+
+    await run('node', ['-e', 'console.log("ok")'], { warnSink });
+    expect(warns).toEqual([]);
+
+    await run('node', ['-e', 'process.stderr.write("boom\\n"); process.exit(2)'], { warnSink });
+    expect(warns).toEqual([]);
+  });
+
+  it('缺省 sink 为 console.warn（未注入 warnSink 时成功 stderr 不静默）', async () => {
+    const spy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const result = await run('node', ['-e', 'process.stderr.write("warn-me\\n")']);
+      expect(result.code).toBe(0);
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(String(spy.mock.calls[0]?.[0])).toContain('warn-me');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  // —— abort 能力（polish #7）：signal 贯穿杀进程树，签名只增不破 ——
+
+  it('signal abort 停止执行：杀进程树并以 code 130 resolve（不抛）', async () => {
+    const controller = new AbortController();
+    const started = Date.now();
+    const promise = run('node', ['-e', 'setInterval(() => {}, 1000)'], { signal: controller.signal });
+    setTimeout(() => controller.abort(), 100);
+    const result = await promise;
+
+    expect(result.code).toBe(130);
+    expect(result.stdout).toBe('');
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  it('未 abort 时 signal 不影响执行（只增不破）', async () => {
+    const controller = new AbortController();
+    const result = await run('node', ['-e', 'console.log("fine")'], { signal: controller.signal });
+    expect(result.code).toBe(0);
+    expect(result.stdout.trim()).toBe('fine');
   });
 });

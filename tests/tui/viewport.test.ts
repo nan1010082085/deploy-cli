@@ -17,7 +17,16 @@ vi.mock('../../src/core/config', () => ({
 vi.mock('../../src/core/docker', () => ({
   createDocker: () => ({
     listContainers: async () => mockDocker.rows,
-    logs: async () => ({ code: 0, stdout: '', stderr: '' }),
+    logs: async (_name: string, o?: { follow?: boolean; signal?: AbortSignal }) => {
+      // 长连跟随：abort 时以 code 130 落定（core/exec abort 语义），否则立即返回
+      const signal = o?.signal;
+      if (o?.follow === true && signal !== undefined) {
+        return new Promise((resolve) =>
+          signal.addEventListener('abort', () => resolve({ code: 130, stdout: '', stderr: '' }), { once: true }),
+        );
+      }
+      return { code: 0, stdout: '', stderr: '' };
+    },
     composeUp: async () => ({ code: 0, stdout: '', stderr: '' }),
     composeDown: async () => ({ code: 0, stdout: '', stderr: '' }),
     composeBuild: async () => ({ code: 0, stdout: '', stderr: '' }),
@@ -159,6 +168,28 @@ describe('M2-T8 评审修复（R23）：小视口长列表下的确认弹窗与�
       await app.waitUntilRenderFlush();
       expect(frame()).not.toContain('⚠ 确认操作');
       expect(mockDocker.removeCalls).toEqual([]);
+    } finally {
+      mockDocker.rows = [];
+    }
+  });
+
+  it('日志跟随停止键（⚙ polish #7）：l 开始跟随，再按 l 停止（App 接线贯穿 abort）', async () => {
+    mockDocker.rows = manyRows(1);
+    useLogs().clear();
+    try {
+      const { app, write, frame } = await mountApp();
+      await write('2'); // Containers 面板
+      await app.waitUntilRenderFlush();
+
+      await write('l'); // 开始跟随
+      await app.waitUntilRenderFlush();
+      expect(frame()).toContain('日志跟随中: deploy-cli-test-c-00');
+
+      await write('l'); // 再按 l = 停止跟随
+      await app.waitUntilRenderFlush();
+      await app.waitUntilRenderFlush();
+      expect(frame()).not.toContain('日志跟随中');
+      expect(useLogs().logs.value.map((l) => l.message)).toContain('已停止跟随容器日志: deploy-cli-test-c-00');
     } finally {
       mockDocker.rows = [];
     }

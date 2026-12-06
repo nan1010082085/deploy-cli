@@ -1,4 +1,5 @@
 import { ref, type Ref } from 'vue';
+import { run, type Runner } from '../../core/exec';
 import type { LogEntry } from '../../types';
 
 /** core 流式输出流标签（与 core/exec 的 onLine 回调口径一致） */
@@ -52,4 +53,13 @@ export function useLogs(): UseLogsReturn {
       entries.value = [];
     },
   };
+}
+
+/**
+ * TUI 侧 Runner（polish #3 接线）：core run() 成功 stderr 回放接 useLogs.warn（warn 级进 Output 面板），
+ * 防缺省 console.warn 打穿 TUI 画面；调用级显式 warnSink 优先（只增不破）。
+ */
+export function logsRunner(): Runner {
+  const { warn } = useLogs();
+  return (cmd, args, o) => run(cmd, args, { ...o, warnSink: o?.warnSink ?? warn });
 }

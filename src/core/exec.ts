@@ -12,6 +12,10 @@ export interface ExecOptions {
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
   onLine?: (line: string, stream: 'stdout' | 'stderr') => void;
+  /** 成功时 stderr 回放缓冲（polish #3）：exit 0 且 stderr 非空时把 stderr 末几行以 warn 级交此 sink（缺省 console.warn） */
+  warnSink?: (message: string) => void;
+  /** 中止信号（polish #7，只增不破）：abort 后杀进程树并以 code 130 resolve（不抛）；供日志跟随等长连场景停止 */
+  signal?: AbortSignal;
 }
 
 export type Runner = (cmd: string, args: string[], opts?: ExecOptions) => Promise<ExecResult>;
@@ -169,6 +173,20 @@ export async function run(cmd: string, args: string[], opts: ExecOptions = {}): 
         }, opts.timeoutMs)
       : undefined;
 
+    // polish #7：signal abort = 主动停止（用户动作，非错误）——杀进程树，close 时以 code 130 resolve（不抛）
+    let aborted = false;
+    let abortKillTimer: NodeJS.Timeout | undefined;
+    const onAbort = (): void => {
+      if (settled) return;
+      aborted = true;
+      killTree('SIGTERM');
+      abortKillTimer = setTimeout(() => killTree('SIGKILL'), KILL_GRACE_MS);
+    };
+    if (opts.signal) {
+      if (opts.signal.aborted) onAbort();
+      else opts.signal.addEventListener('abort', onAbort, { once: true });
+    }
+
     child.stdout?.setEncoding('utf-8');
     child.stderr?.setEncoding('utf-8');
     child.stdout?.on('data', (chunk: string) => out.push(chunk));
@@ -179,6 +197,8 @@ export async function run(cmd: string, args: string[], opts: ExecOptions = {}): 
       settled = true;
       clearTimeout(timeoutTimer);
       clearTimeout(killTimer);
+      clearTimeout(abortKillTimer);
+      opts.signal?.removeEventListener('abort', onAbort);
       const message = `spawn 失败: ${cmdLine}: ${error.message}`;
       reject(new ExecError(message, { code: 127, stdout: out.flush(), stderr: `${message}\n` }));
     });
@@ -188,9 +208,11 @@ export async function run(cmd: string, args: string[], opts: ExecOptions = {}): 
       settled = true;
       clearTimeout(timeoutTimer);
       clearTimeout(killTimer);
+      clearTimeout(abortKillTimer);
+      opts.signal?.removeEventListener('abort', onAbort);
       const stderr = err.flush();
       const result: ExecResult = {
-        code: code ?? (timedOut ? 124 : 1),
+        code: code ?? (timedOut ? 124 : aborted ? 130 : 1),
         stdout: out.flush(),
         stderr: stderr + timeoutNote,
       };
@@ -200,6 +222,14 @@ export async function run(cmd: string, args: string[], opts: ExecOptions = {}): 
         const summary = stderrSummary(stderr);
         reject(new ExecError(`timeout: ${cmdLine}${summary ? `: ${summary}` : ''}`, result));
         return;
+      }
+      // polish #3：成功时 stderr 回放——exit 0 且 stderr 非空时把末几行以 warn 级交 sink（缺省 console.warn），
+      // 不改返回结构（stdout/stderr 原样保留）；失败路径不走此通道（stderr 摘要已在失败信息里）
+      if (!aborted && result.code === 0) {
+        const summary = stderrSummary(stderr);
+        if (summary !== '') {
+          (opts.warnSink ?? console.warn)(`命令 stderr（exit 0）: ${cmdLine}: ${summary}`);
+        }
       }
       resolve(result);
     });

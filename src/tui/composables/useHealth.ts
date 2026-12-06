@@ -5,6 +5,7 @@ import type { DockerApi } from '../../core/docker';
 import type { Runner } from '../../core/exec';
 import { listProjects, type RegisteredProject } from '../../core/project';
 import type { AppConfig } from '../../types';
+import { logsRunner } from './useLogs';
 
 /** Status 面板行 ViewModel（NAME/CONTAINERS/HTTP/NGINX 四列，口径同 CLI status 表格） */
 export interface HealthRowVm {
@@ -86,7 +87,8 @@ export function useHealth(opts: UseHealthOpts = {}): UseHealthReturn {
     try {
       const health = await checkProjectHealth(project.config, {
         docker: opts.docker,
-        runner: opts.runner,
+        // 成功 stderr 回放走 useLogs.warn（polish #3 TUI 接线；注入 runner 优先）
+        runner: opts.runner ?? logsRunner(),
         nginx: opts.nginx,
       });
       return toRow(health);

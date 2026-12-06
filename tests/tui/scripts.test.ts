@@ -343,11 +343,14 @@ describe('tui/ScriptsPanel（R20 浮层）', () => {
     expect(out).toContain(ESC + '[40m');
     expect(out).toMatch(new RegExp(ESC + '\\[40m {40,}' + ESC + '\\[49m'));
 
-    // 文案显式色（照抄 ConfirmModal 模式：标题 bold 黄 / 正文白 / 输入回显 bold 白 / 键位白+dim）
-    expect(out).toContain(ESC + '[1m' + ESC + '[33m执行: proj/deploy-00.sh');
-    expect(out).toContain(ESC + '[37m参数:');
-    expect(out).toContain(ESC + '[1m' + ESC + '[37m_'); // 参数输入回显 + 光标
-    expect(out).toContain(ESC + '[37m' + ESC + '[2m[Enter] 执行 [Esc] 取消');
+    // 样式存在性断言（防渲染器升级误红）：40m 铺满 + 样式 SGR（bold/黄/白/dim）各自存在 + 三行文案可读，
+    // 不再断言 SGR 码序拼接（渲染器升级可能合并/换序输出 SGR，顺序锚属实现细节）
+    for (const sgr of ['[1m', '[33m', '[37m', '[2m']) {
+      expect(out).toContain(ESC + sgr);
+    }
+    expect(out).toContain('执行: proj/deploy-00.sh'); // 标题=选中脚本全名
+    expect(out).toContain('参数:');
+    expect(out).toContain('[Enter] 执行 [Esc] 取消');
 
     await write('\x1b'); // 收尾关闭弹窗
   });

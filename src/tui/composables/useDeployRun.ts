@@ -3,7 +3,7 @@ import { expandPath, loadConfig } from '../../core/config';
 import { listProjects } from '../../core/project';
 import { runDeploy, type DeployEvent, type DeployResult, type StepName } from '../../core/deploy';
 import type { AppConfig } from '../../types';
-import { useLogs, LOGS_LIMIT } from './useLogs';
+import { logsRunner, useLogs, LOGS_LIMIT } from './useLogs';
 
 /** 流水线步骤条顺序（R10）：update→pre→build→up→nginx→health→post，与 core StepName 一一对应 */
 export const DEPLOY_STEPS: readonly StepName[] = ['update', 'pre', 'build', 'up', 'nginx', 'health', 'post'];
@@ -129,6 +129,8 @@ export function useDeployRun(opts: UseDeployRunOpts = {}): UseDeployRunReturn {
       const result: DeployResult = await (opts.run ?? runDeploy)(row.config, {
         cwd: expandPath(row.path),
         onEvent,
+        // 成功 stderr 回放走 useLogs.warn（polish #3 TUI 接线，经 runner 贯穿各步骤 shell-out）
+        runner: logsRunner(),
       });
       if (result.ok) {
         done.value = 'ok';

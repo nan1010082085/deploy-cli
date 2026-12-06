@@ -100,7 +100,7 @@ function onConfirm(): void {
     </Box>
     <Text v-if="hint !== undefined" dimColor>{{ hint }}</Text>
 
-    <Text v-if="props.following !== undefined" color="green">日志跟随中: {{ props.following }}</Text>
+    <Text v-if="props.following !== undefined" color="green">日志跟随中: {{ props.following }}（再按 l 停止）</Text>
     <Text dimColor>{{ PANEL_KEY_HINTS.containers }}</Text>
 
     <ConfirmModal :visible="pending !== null" :message="confirmMessage" @confirm="onConfirm" @cancel="pending = null" />

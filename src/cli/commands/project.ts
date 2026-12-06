@@ -14,12 +14,13 @@ export interface ProjectCliOptions {
 const USAGE = `用法: deploy-cli project <list|add|remove> [参数]
 
 子命令:
-  list            列出已注册项目（NAME/PATH/TYPE/ERROR）
+  list [--json]   列出已注册项目（NAME/PATH/TYPE/ERROR；--json 输出结构化 JSON）
   add <path>      读取 <path>/deploy.yaml 并注册项目
   remove <name>   注销项目
 
 示例:
   deploy-cli project list
+  deploy-cli project list --json
   deploy-cli project add ~/my-app
   deploy-cli project remove my-app`;
 
@@ -49,12 +50,30 @@ export async function project(args: string[], options: ProjectCliOptions = {}): 
   try {
     switch (sub) {
       case 'list': {
-        if (rest.length > 0) {
-          error(`未知参数: ${rest.join(' ')}`);
+        // --json：RegisteredProject[] 结构化输出（name/path/type/error 四键，坏配置 type=null + error 原因）
+        const unknown = rest.filter((a) => a !== '--json');
+        if (unknown.length > 0) {
+          error(`未知参数: ${unknown.join(' ')}`);
           error(USAGE);
           return 1;
         }
+        const json = rest.includes('--json');
         const rows = listProjects(load());
+        if (json) {
+          log(
+            JSON.stringify(
+              rows.map((row) => ({
+                name: row.name,
+                path: row.path,
+                type: row.config?.type ?? null,
+                error: row.error ?? null,
+              })),
+              null,
+              2,
+            ),
+          );
+          return 0;
+        }
         log('NAME\tPATH\tTYPE\tERROR');
         for (const row of rows) {
           // M2-T2 #5：错误信息（如 YAML 解析失败）常含多行上下文，折叠为单行保持表格形状
